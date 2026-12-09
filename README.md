@@ -158,6 +158,20 @@ Use `hc connect` to carry the protocol over stdin and stdout, including through 
 For a quick lookup, run `hc --help` or a command's help, such as `hc run --help`.
 For agents, use `hc --skill`.
 
+## Nix package
+
+With Nix 2.27 or newer and flakes enabled, build `.#herdr-core` in a checkout
+with `vendor/ghostty` initialized, or build from GitHub:
+
+```sh
+nix build 'git+https://github.com/FireSquid6/herdr-core?submodules=1#herdr-core'
+```
+
+This builds `herdr-core` and its `hc` alias without installing or restarting
+anything. The flake keeps the nixpkgs sandbox checks, including its exclusions
+for tests that copy the Nix-built executable to another machine. When updating
+nixpkgs or Ghostty, review the inherited patches and Zig dependency hash.
+
 ## Build from source
 
 You need Rust, Zig 0.16, and just. CI pins the Rust version in [.github/workflows/ci.yml](.github/workflows/ci.yml).
