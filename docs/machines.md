@@ -167,3 +167,28 @@ it shows `needs_login` and retries after 2 minutes, then 5 minutes, then every 1
 Run `hc machine login box` in a terminal to log in and reconnect immediately.
 A successful connection resets these delays. Reattach after it returns.
 To forget the connection here, use `hc machine rm box`. That does not stop its remote terminals.
+
+## Paired browser worker (RPC only)
+
+Set `HERDR_BROWSER_WORKER` to the absolute path of a trusted executable in
+**the desktop core's startup environment**. Leaving it unset disables the
+worker. The core launches it with no arguments and `HERDR_BROWSER_WORKER_MODE=1`.
+Provide any required runtime libraries and display environment at startup;
+autostart filters the caller's environment. The worker must flush one JSON
+object plus LF on stdout per request line read from stdin, reserve stdout for
+replies, and clean up subprocesses on exit or loss of the parent. The core
+discards worker stderr and doesn't log browser requests or replies.
+
+Call `browser.exchange` on the laptop core with `on` (paired network machine
+ID preferred over name), `session` (secret, freshly generated 16 random bytes
+in lowercase hex), and `request` (object, `op` is `open`, `poll` or `close`).
+SSH, missing and local destinations never launch a worker. Only `request` goes
+to the worker. Its reply object is the RPC result. Open once, poll serially,
+then close. Individual laptop RPC connections can change. Losing the paired
+line, 60 seconds idle, an invalid reply or a 15-second worker timeout ends
+the session. Open a new session after reconnecting.
+
+At most eight sessions per desktop. Request JSON is limited to 256 KiB;
+reply JSON to 4 MiB + 256 KiB, excluding LF. Optional `h264` is standard base64,
+at most 4,194,304 **encoded** bytes (3 MiB decoded). Allow room for the JSON-RPC
+envelope when reading replies. The paired frame payload limit is 16 MiB.

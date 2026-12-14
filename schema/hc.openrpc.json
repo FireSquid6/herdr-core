@@ -2719,6 +2719,100 @@
       }
     },
     {
+      "description": "Exchange one JSON object with a paired machine's browser worker. Response may include h264 (base64, at most 4194304 encoded bytes). Never runs locally.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "machine_unknown"
+          },
+          "message": "machine_unknown"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "denied"
+          },
+          "message": "denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "conflict"
+          },
+          "message": "conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "needs_update"
+          },
+          "message": "needs_update"
+        }
+      ],
+      "name": "browser.exchange",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Paired network machine name or id (required).",
+          "name": "on",
+          "required": true,
+          "schema": {
+            "description": "Paired network machine name or id (required).",
+            "type": "string"
+          }
+        },
+        {
+          "description": "Worker JSON object, at most 256 KiB. op: open, poll or close.",
+          "name": "request",
+          "required": true,
+          "schema": {
+            "additionalProperties": true,
+            "description": "Worker JSON object, at most 256 KiB. op: open, poll or close.",
+            "type": "object"
+          }
+        },
+        {
+          "description": "Secret capability: 16 fresh random bytes as 32 lowercase hex digits.",
+          "name": "session",
+          "required": true,
+          "schema": {
+            "description": "Secret capability: 16 fresh random bytes as 32 lowercase hex digits.",
+            "pattern": "^[0-9a-f]{32}$",
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      }
+    },
+    {
       "description": "Start a program in a new terminal; or, when argv[0] names a template, start its command and send its body plus the rest of argv as the first message once the agent is ready. Returns once it runs (and the first message is sent or not).",
       "errors": [
         {

@@ -109,6 +109,10 @@ hc exec --on vps git status             # short command, exact output
 hc file edit --on vps /srv/app/x.rs --old 'a' --new 'b'
 ```
 
+The app-only `browser.exchange` RPC requires a paired network destination and
+a configured desktop worker. Keep session capabilities private; see
+`docs/machines.md` for the worker protocol and limits.
+
 ## Clean up and stay safe
 
 - Kill and remove only terminals you started, once you have their results.

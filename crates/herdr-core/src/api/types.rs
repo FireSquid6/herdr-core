@@ -20,6 +20,20 @@ pub struct CoreInfo {
 #[derive(Serialize, Deserialize, JsonSchema)]
 pub struct Empty {}
 
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserParams {
+    /// Paired network machine name or id (required).
+    pub on: String,
+    /// Secret capability: 16 fresh random bytes as 32 lowercase hex digits.
+    #[schemars(regex(pattern = r"^[0-9a-f]{32}$"))]
+    pub session: String,
+    /// Worker JSON object, at most 256 KiB. op: open, poll or close.
+    pub request: serde_json::Map<String, serde_json::Value>,
+}
+
+pub type BrowserResult = serde_json::Map<String, serde_json::Value>;
+
 pub use crate::network::{
     NetworkAccessResult, NetworkBlockResult, NetworkInviteCancelResult, NetworkInviteCreateParams, NetworkInviteResult,
     NetworkLeaveResult, NetworkLoginCancelResult, NetworkLoginStartParams, NetworkLoginStartResult,

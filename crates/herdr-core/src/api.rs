@@ -32,6 +32,7 @@ pub const FINISHED_LINES: usize = 1000;
 /// Terminal identity variables replaced by the core's defaults unless explicitly overridden.
 pub const IDENTITY_VARS: &[&str] = &["TERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "COLORTERM"];
 
+pub(crate) mod browser;
 mod doc;
 mod put;
 mod run;
@@ -114,6 +115,9 @@ methods! { Ctx<'_>;
     "network.relays" => network_relays, NetworkRelaysParams => NetworkRelaysResult,
         "Update the self-hosted relay endpoint for this network.",
         errors ["denied", "invalid_params", "unavailable", "internal"];
+    "browser.exchange" => browser::exchange, BrowserParams => BrowserResult,
+        "Exchange one JSON object with a paired machine's browser worker. Response may include h264 (base64, at most 4194304 encoded bytes). Never runs locally.",
+        errors ["invalid_params", "machine_unknown", "denied", "conflict", "not_found", "unavailable", "needs_update"];
     "terminal.run" => terminal_run, RunParams => RunResult,
         "Start a program in a new terminal; or, when argv[0] names a template, start its command and send its body plus the rest of argv as the first message once the agent is ready. Returns once it runs (and the first message is sent or not).",
         errors ["invalid_params", "name_taken", "spawn_failed", "unavailable", "invalid_template", "not_found", "machine_unknown", "config", "denied"];

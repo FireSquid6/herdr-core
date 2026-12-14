@@ -180,3 +180,86 @@ fn ssh_only_removal_leaves_the_shadowed_herd_member_available() {
     wait_connected(&admin, "dev-vps");
     assert_eq!(exec_stdout(&admin, "dev-vps", &["echo", "via-herd"]).trim(), "via-herd");
 }
+
+#[test]
+fn browser_exchange_requires_a_pair_and_keeps_one_worker_until_close() {
+    use std::os::unix::fs::PermissionsExt;
+    let rt = TestRuntime::new();
+    let signer = SecretKey::generate();
+    let relay = HostedRelay::start(&rt.handle(), signer.public());
+    let cloud = MockCloud::start(&rt.handle(), relay.url.clone(), signer);
+    let laptop = Session::new();
+    let mut desktop = Session::new();
+    let worker = desktop.root.join("browser");
+    std::fs::write(
+        &worker,
+        r#"#!/bin/sh
+[ "$#" = 0 ] || exit 1
+[ "$HERDR_BROWSER_WORKER_MODE" = 1 ] || exit 1
+while IFS= read -r line; do
+  case "$line" in
+    *oversize*) cat "$HOME/oversize"; continue ;;
+    *frame*) cat "$HOME/frame"; continue ;;
+  esac
+  printf '{"pid":%s,"terminal":"t1","echo":%s}\n' "$$" "$line"
+done
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o700)).unwrap();
+    desktop.env.push(("HERDR_BROWSER_WORKER".into(), worker.display().to_string()));
+    laptop.json(&["login", "--cloud", &cloud.url, "--name", "laptop"]);
+    wait_until("laptop connected", || laptop.json(&["network", "status"])["sync_state"] == "connected");
+    let invite = laptop.json(&["invite", "--no-admin"]);
+    join_via_stdin(&desktop, invite["token"].as_str().unwrap(), "desktop");
+    desktop.json(&["server", "status"]);
+    wait_connected(&laptop, "desktop");
+    let session = super::random_hex::<16>();
+    let exchange = |op: &str| {
+        laptop.connect().call(1, "browser.exchange", json!({"on":"desktop", "session":session, "request":{"op":op}}))
+    };
+    let id = desktop.json(&["server", "status"])["core"]["id"].clone();
+    let local =
+        desktop.connect().call(1, "browser.exchange", json!({"on":id, "session":session, "request":{"op":"open"}}));
+    assert_eq!(local["error"]["data"]["kind"], "machine_unknown");
+    assert_eq!(exchange("exec")["error"]["data"]["kind"], "invalid_params");
+    for bad in ["A".repeat(32), "0".repeat(31)] {
+        let params = json!({"on":id,"session":bad,"request":{"op":"open"}});
+        let error = laptop.connect().call(1, "browser.exchange", params);
+        assert_eq!(error["error"]["data"]["kind"], "invalid_params");
+    }
+    let opened = exchange("open");
+    assert!(opened["result"]["pid"].is_number(), "{opened}");
+    assert_eq!(opened["result"]["terminal"], "t1");
+    assert_eq!(exchange("open")["error"]["data"]["kind"], "conflict");
+    assert_eq!(exchange("poll")["result"]["pid"], opened["result"]["pid"]);
+    let frame = |size: &str| {
+        laptop.connect().call(
+            1,
+            "browser.exchange",
+            json!({"on":id, "session":session, "request":{"op":"poll", "size":size}}),
+        )
+    };
+    let max = 4 << 20;
+    for (name, len) in [("frame", max), ("oversize", max + 4)] {
+        std::fs::write(desktop.root.join(name), format!("{{\"h264\":\"{}\"}}\n", "A".repeat(len))).unwrap();
+    }
+    assert_eq!(frame("frame")["result"]["h264"].as_str().unwrap().len(), max);
+    assert_eq!(exchange("close")["result"]["echo"], json!({"op":"close"}));
+    assert_eq!(exchange("poll")["error"]["data"]["kind"], "not_found");
+    assert!(exchange("open")["result"]["pid"].is_number());
+    assert_eq!(frame("oversize")["error"]["data"]["kind"], "unavailable");
+    assert_eq!(exchange("poll")["error"]["data"]["kind"], "not_found");
+    let pid = exchange("open")["result"]["pid"].as_i64().unwrap();
+    for count in 2..=9 {
+        let params = json!({"on":id,"session":super::random_hex::<16>(),"request":{"op":"open"}});
+        let response = laptop.connect().call(1, "browser.exchange", params);
+        if count <= 8 {
+            assert!(response["result"]["pid"].is_number());
+        } else {
+            assert_eq!(response["error"]["data"]["kind"], "unavailable");
+        }
+    }
+    desktop.json(&["machine", "block", "laptop"]);
+    wait_until("paired link loss stops worker", || !crate::common::pid_alive(pid));
+}

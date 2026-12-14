@@ -81,6 +81,7 @@ const CORE_INPUTS: &[&str] = &[
     "HC_SOCKET",
     "HC_INSTALL_DIR",
     "HERDR_RELEASES_URL",
+    "HERDR_BROWSER_WORKER",
     "XDG_CONFIG_HOME",
     "XDG_DATA_HOME",
     "XDG_STATE_HOME",

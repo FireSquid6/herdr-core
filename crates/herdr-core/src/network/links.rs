@@ -584,6 +584,7 @@ impl Network {
     ) {
         let identity = self.lock_view().peer_cores.get(&peer.conn.remote_id()).cloned();
         let _ = crate::server::serve_network_peer(core.clone(), peer, identity.as_ref(), rx, tx).await;
+        peer.finish();
     }
 }
 
