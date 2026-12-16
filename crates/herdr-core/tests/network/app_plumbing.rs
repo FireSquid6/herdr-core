@@ -208,6 +208,19 @@ done
     .unwrap();
     std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o700)).unwrap();
     desktop.env.push(("HERDR_BROWSER_WORKER".into(), worker.display().to_string()));
+    let desktop_worker = desktop.root.join("desktop");
+    std::fs::write(
+        &desktop_worker,
+        r#"#!/bin/sh
+[ "$1" = desktop-worker ] || exit 1
+[ "${#HERDR_DESKTOP_SESSION}" = 32 ] || exit 1
+case "$HERDR_DESKTOP_NAMESPACE" in *:net:*:*) ;; *) exit 1 ;; esac
+while IFS= read -r line; do printf '{"desktop_pid":%s,"echo":%s}\n' "$$" "$line"; done
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&desktop_worker, std::fs::Permissions::from_mode(0o700)).unwrap();
+    desktop.env.push(("HERDR_DESKTOP_WORKER".into(), desktop_worker.display().to_string()));
     laptop.json(&["login", "--cloud", &cloud.url, "--name", "laptop"]);
     wait_until("laptop connected", || laptop.json(&["network", "status"])["sync_state"] == "connected");
     let invite = laptop.json(&["invite", "--no-admin"]);
@@ -219,6 +232,16 @@ done
         laptop.connect().call(1, "browser.exchange", json!({"on":"desktop", "session":session, "request":{"op":op}}))
     };
     let id = desktop.json(&["server", "status"])["core"]["id"].clone();
+    let desktop_exchange = |from: &Session, destination: &Value, op: &str| {
+        from.connect().call(1, "desktop.exchange", json!({"on":destination, "session":session, "request":{"op":op}}))
+    };
+    assert_eq!(desktop_exchange(&desktop, &id, "open")["error"]["data"]["kind"], "machine_unknown");
+    let opened = desktop_exchange(&laptop, &id, "open");
+    let desktop_pid = opened["result"]["desktop_pid"].as_i64().expect("paired desktop worker ran");
+    assert_eq!(desktop_exchange(&laptop, &id, "open")["error"]["data"]["kind"], "conflict");
+    assert_eq!(desktop_exchange(&laptop, &id, "poll")["result"]["desktop_pid"], desktop_pid);
+    assert_eq!(desktop_exchange(&laptop, &id, "close")["result"]["echo"]["op"], "close");
+    assert_eq!(desktop_exchange(&laptop, &id, "poll")["error"]["data"]["kind"], "not_found");
     let local =
         desktop.connect().call(1, "browser.exchange", json!({"on":id, "session":session, "request":{"op":"open"}}));
     assert_eq!(local["error"]["data"]["kind"], "machine_unknown");

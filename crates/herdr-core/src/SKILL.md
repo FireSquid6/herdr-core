@@ -170,6 +170,34 @@ File output, comparison, recording, replay and follow are CLI-only. MCP
 screenshots are image content. Errors use stderr on the CLI or protocol
 responses on stdio.
 
+## Use a private desktop workspace
+
+`hc desktop --help` lists commands. This talks to a running Herdr app,
+without starting Core or falling back to the host display or focused pane.
+`hc desktop open --place right` creates a private session and returns `pane`
+and the creator's `token`. Pass `--pane` or `HERDR_DESKTOP` and set
+`HERDR_DESKTOP_TOKEN` privately; don't print the token. `hc desktop list`
+reveals no credentials. For an existing pane, request `hc desktop attach
+--pane P --agent NAME --mode observe` (or `control`) and wait for approval.
+`detach` revokes the grant. Human takeover suspends agent mutations.
+
+```sh
+hc desktop exec --cwd /absolute/project -- app --literal-argument
+hc desktop window wait '{"appId":"app","timeout":5000}'
+hc desktop input click '{"x":320,"y":240}'
+hc desktop input type '{"text":"private workspace only"}'
+hc desktop clipboard read
+hc desktop snapshot
+hc desktop screenshot -o desktop.png
+```
+
+Coordinates are workspace pixels. A launch PID is not readiness. `window list`
+reports current windows; `window events` starts/drains a bounded subscription.
+Use screenshots when the backend or app does not support accessibility. In a
+remote space, a paired machine must opt in and `--cwd` refers to that machine.
+Neither a private clipboard nor a private HOME makes a filesystem/network
+sandbox. `close --confirm` destroys private data; hiding or quitting does not.
+
 ## Clean up and stay safe
 
 - Kill and remove only terminals you started, once you have their results.

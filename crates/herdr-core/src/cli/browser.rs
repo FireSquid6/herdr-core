@@ -221,7 +221,7 @@ fn env(key: &str) -> Option<String> {
     std::env::var(key).ok().filter(|v| !v.is_empty())
 }
 
-fn socket() -> Result<PathBuf, String> {
+pub(super) fn app_socket() -> Result<PathBuf, String> {
     let home = if let Some(dir) = env("HERDR_APP_HOME") {
         PathBuf::from(dir)
     } else if env("HC_SESSION").as_deref() == Some("herdr-personal") {
@@ -426,22 +426,27 @@ fn check(mut request: Value) -> Result<Value, String> {
 
 fn send(request: &Value, timeout: Duration) -> Result<Value, String> {
     let attach = request["op"] == "attach";
-    let path = socket()?;
-    let mut stream = platform::browser_socket(&path, timeout)
-        .map_err(|err| format!("cannot connect to running app at {}: {err}", path.display()))?;
-    writeln!(stream, "{}", json!({"browser":request})).map_err(|err| err.to_string())?;
-    let mut line = String::new();
-    BufReader::new(stream.take(128 * 1024 * 1024)).read_line(&mut line).map_err(|err| err.to_string())?;
-    let mut reply: Value = serde_json::from_str(&line).map_err(|_| "invalid app response")?;
-    if !reply.is_object() {
-        return Err("expected an app response object".into());
-    }
+    let mut reply = app_call(&json!({"browser":request}), timeout)?;
     if !attach || reply.get("error").is_some() {
         let inherited = env("HERDR_BROWSER_TOKEN");
         redact(&mut reply, request["token"].as_str().or(inherited.as_deref()));
     }
     if let Some(error) = reply.get("error") {
         return Err(error.as_str().unwrap_or("browser operation failed").into());
+    }
+    Ok(reply)
+}
+
+pub(super) fn app_call(request: &Value, timeout: Duration) -> Result<Value, String> {
+    let path = app_socket()?;
+    let mut stream = platform::browser_socket(&path, timeout)
+        .map_err(|err| format!("cannot connect to running app at {}: {err}", path.display()))?;
+    writeln!(stream, "{request}").map_err(|err| err.to_string())?;
+    let mut line = String::new();
+    BufReader::new(stream.take(128 * 1024 * 1024)).read_line(&mut line).map_err(|err| err.to_string())?;
+    let reply: Value = serde_json::from_str(&line).map_err(|_| "invalid app response")?;
+    if !reply.is_object() || !line.ends_with('\n') {
+        return Err("expected an app response object".into());
     }
     Ok(reply)
 }

@@ -34,6 +34,20 @@ pub struct BrowserParams {
 
 pub type BrowserResult = serde_json::Map<String, serde_json::Value>;
 
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DesktopParams {
+    /// Required paired Herdr Network destination. Never falls back to the local host.
+    pub on: String,
+    /// Private worker lease, 16 random bytes encoded as lowercase hex.
+    #[schemars(regex(pattern = r"^[0-9a-f]{32}$"))]
+    pub session: String,
+    /// Desktop worker message (open, poll or close), at most 256 KiB.
+    pub request: serde_json::Map<String, serde_json::Value>,
+}
+
+pub type DesktopResult = serde_json::Map<String, serde_json::Value>;
+
 pub use crate::network::{
     NetworkAccessResult, NetworkBlockResult, NetworkInviteCancelResult, NetworkInviteCreateParams, NetworkInviteResult,
     NetworkLeaveResult, NetworkLoginCancelResult, NetworkLoginStartParams, NetworkLoginStartResult,
