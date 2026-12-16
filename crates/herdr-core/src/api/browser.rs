@@ -133,10 +133,7 @@ async fn run(mut requests: mpsc::Receiver<Request>) -> Option<(oneshot::Sender<R
         return None;
     }
     let dir = std::env::temp_dir().join(format!("hc-browser-{}", crate::platform::random_hex()));
-    let mut builder = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(&dir).ok()?;
+    crate::platform::create_browser_scratch(&dir).ok()?;
     let scratch = Scratch(dir);
     let mut child = Command::new(path)
         .env("TMPDIR", &scratch.0)

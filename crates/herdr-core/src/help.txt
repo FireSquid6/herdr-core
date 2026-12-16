@@ -36,6 +36,7 @@ No terminal
                               in, or replace exact text (--old X --new Y)
 
 More
+  browser <op>                drive an approved browser tab in the running app
   templates                   list templates
   events                      follow changes live
   server start|stop|status|restart

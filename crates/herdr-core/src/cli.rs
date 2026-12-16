@@ -12,6 +12,7 @@ use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
 use std::io::{IsTerminal, Read};
 
+mod browser;
 mod file;
 mod machine;
 mod network;
@@ -39,6 +40,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Drive an approved browser tab in a running Herdr app (never starts core).
+    Browser(Box<browser::Args>),
     /// Start a program, or a template by name with its task: hc run reviewer "review src/x.rs".
     Run(RunParams),
     /// List live terminals.
@@ -354,6 +357,11 @@ fn bare(paths: &Paths, json: bool) -> Result<Option<Out>, RpcError> {
 /// `json`: print JSON (asked, or piped). `asked`: `--json` itself, not a
 /// program's argument that happens to read `--json`.
 fn run(cmd: Option<Cmd>, json: bool, asked: bool) -> Result<Option<Out>, RpcError> {
+    if let Some(Cmd::Browser(args)) = cmd {
+        return browser::run(*args)
+            .map(|()| None)
+            .map_err(|err| RpcError::new("browser", err, "see hc browser --help"));
+    }
     let paths = Paths::from_env()?;
     if !matches!(&cmd, Some(Cmd::Serve | Cmd::Hold { .. } | Cmd::Connect { .. })) {
         crate::platform::legacy_bundle_notice(&paths.state);
@@ -367,6 +375,7 @@ fn run(cmd: Option<Cmd>, json: bool, asked: bool) -> Result<Option<Out>, RpcErro
     let pick = |given: String| target((!given.is_empty()).then_some(given));
     let pick_finished = |given: String| crate::cli::target(&paths, (!given.is_empty()).then_some(given), json, true);
     Ok(Some(match cmd {
+        Cmd::Browser(_) => unreachable!("handled before core paths"),
         Cmd::Login(args) => login(&paths, args)?,
         Cmd::Invite(args) => {
             let tty_size = (!json && std::io::stdout().is_terminal()).then(crate::attach::window_size);
@@ -891,6 +900,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
 /// Methods without a command: handshake, opaque document storage, and the
 /// pieces of a put between cores.
 pub const API_ONLY: &[&str] = &[
+    "browser.exchange", // App-to-worker transport; hc browser talks directly to the local app.
     "hello",
     "doc.get",
     "doc.set",

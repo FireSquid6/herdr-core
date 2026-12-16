@@ -547,3 +547,44 @@ pub mod signal {
 #[cfg(test)]
 #[path = "environment_tests.rs"]
 mod environment_tests;
+
+/// Unlike private_dir, never reuse an existing directory for a worker.
+pub(crate) fn create_browser_scratch(dir: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().mode(0o700).create(dir)
+    }
+    #[cfg(windows)]
+    std::fs::create_dir(dir)
+}
+
+/// Browser credentials only go to the app's Unix socket, never the core's TCP fallback.
+pub(crate) fn browser_socket(path: &std::path::Path, timeout: std::time::Duration) -> std::io::Result<Stream> {
+    #[cfg(unix)]
+    {
+        let stream = std::os::unix::net::UnixStream::connect(path)?;
+        stream.set_read_timeout(Some(timeout))?;
+        stream.set_write_timeout(Some(timeout))?;
+        Ok(Stream::Unix(stream))
+    }
+    #[cfg(windows)]
+    {
+        let _ = (path, timeout);
+        Err(std::io::Error::other("browser requires a Unix socket"))
+    }
+}
+
+pub(crate) fn append_recording(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.create(true).append(true).open(path)?;
+    if !private_launch_file(&file.metadata()?) {
+        return Err(std::io::Error::other("expected a private recording file"));
+    }
+    Ok(file)
+}

@@ -46,6 +46,7 @@ No terminal
                               in, or replace exact text (--old X --new Y)
 
 More
+  browser <op>                drive an approved browser tab in the running app
   templates                   list templates
   events                      follow changes live
   server start|stop|status|restart
@@ -89,6 +90,77 @@ Options:
       --observe            Watch only: never type or resize
       --history <HISTORY>  Scrollback lines to show first (main screen only) [default: 0]
   -h, --help               Print help
+```
+
+## hc browser
+
+```text
+Drive an approved browser tab in a running Herdr app (never starts core)
+
+Usage: hc browser [OPTIONS] <OP> [ARGS]...
+
+Arguments:
+  <OP>       Operation listed below
+  [ARGS]...  Positional operation fields
+
+Options:
+      --json                     JSON output even in a terminal
+      --record <RECORD>          Append this successful authenticated operation to a private JSONL file
+  -o, --output <OUTPUT>          Save a screenshot (PNG) or snapshot (JSON) to a new private file
+      --diff <DIFF>              Compare snapshot fields with a saved JSON snapshot
+      --compare <COMPARE>        Compare screenshot PNG bytes with a saved file
+      --follow                   Poll console and stream new entries, one JSON line each
+      --condition <CONDITION>    Wait or assertion condition
+      --timeout-ms <TIMEOUT_MS>  Wait budget in milliseconds (default 5000)
+      --pane <PANE>              App pane ID (HERDR_BROWSER_PANE)
+      --tab <TAB>                Browser tab ID (HERDR_BROWSER_TAB)
+      --token <TOKEN>            Private grant (prefer HERDR_BROWSER_TOKEN; argv may be visible)
+      --agent <AGENT>            Agent requesting approval
+      --mode <MODE>              Attach access: observe or control
+      --url <URL>                Open, navigate or mock URL
+      --place <PLACE>            Open placement
+      --space <SPACE>            Open in this space
+      --profile <PROFILE>        Open profile: ephemeral (default) or workspace
+      --ref <REF>                Element reference from snapshot
+      --value <VALUE>            Input, selection or expected substring
+      --key <KEY>                Key to press
+      --to <TO>                  Drag destination reference
+      --path <PATH>              Absolute upload path
+      --theme <THEME>            Browser theme
+      --expression <EXPRESSION>  Script for eval
+      --level <LEVEL>            Console level filter
+      --id <ID>                  Network request ID for response
+      --body <BODY>              Mock response body
+      --x <X>                    Pointer X coordinate
+      --y <Y>                    Pointer Y coordinate
+      --dx <DX>                  Horizontal scroll delta
+      --dy <DY>                  Vertical scroll delta
+      --width <WIDTH>            Viewport width
+      --height <HEIGHT>          Viewport height
+      --status <STATUS>          Mock HTTP status
+      --checked <CHECKED>        [possible values: true, false]
+      --eval                     Request script execution at attach
+      --sensitive                Request sensitive response access at attach
+      --upload                   Request uploads at attach
+      --full-page                Capture the entire page
+      --annotate                 Annotate snapshot or screenshot
+      --failed                   Only failed network requests
+  -h, --help                     Print help
+
+ls | open URL [--profile ephemeral|workspace] [--place PLACE] [--space SPACE]
+attach --pane P --tab T --agent NAME --mode observe|control [--eval] [--sensitive] [--upload]
+After approval, supply --pane, --tab and --token (prefer HERDR_BROWSER_PANE/TAB/TOKEN).
+tab new URL | detach | history | close | navigate URL | back | forward | reload | stop
+snapshot [--annotate] [--output FILE] [--diff FILE] | screenshot [--full-page] [--ref REF] [--annotate] [-o PNG] [--compare PNG]
+(inspect|styles|text|html|bounds|highlight|visible|click|dblclick|hover|focus) REF
+(fill|type|select) REF VALUE | press KEY [--ref REF] | check REF [--checked true|false] | drag REF TO
+scroll DX DY | upload REF PATH | viewport WIDTH HEIGHT | theme THEME | eval EXPRESSION
+wait CONDITION [VALUE] [--timeout-ms 5000] | assert CONDITION [VALUE] (zero timeout: check once)
+Conditions: visible/hidden REF, text/url/title/response SUBSTRING, no-console-errors, no-failed-requests.
+console [--level LEVEL] [--follow] | network [--failed] | response ID | mock URL [--status CODE] [--body BODY] | unmock
+replay FILE (run trusted JSONL steps on the current target)
+rpc (JSON-RPC browser.OP) | mcp (MCP tools browser_OP); one JSON line per message
+Use named flags instead of positional fields, e.g. click --x 20 --y 30.
 ```
 
 ## hc connect
