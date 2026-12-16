@@ -134,7 +134,7 @@ mod tests {
 
     #[test]
     fn the_last_repair_is_observed_after_interrupted_handshakes() {
-        let root = std::path::PathBuf::from(format!("/var/tmp/hc-login-{}", super::super::random_hex()));
+        let root = crate::test_tmp().join(format!("hc-login-{}", super::super::random_hex()));
         let paths = Paths {
             state: root.join("state"),
             config: root.join("config.toml"),
@@ -152,12 +152,12 @@ mod tests {
         let server = std::thread::spawn(move || {
             // Two peers disappear during concurrent handoffs before any restart request.
             for _ in 0..2 {
-                let (stream, _) = listener.accept().unwrap();
+                let stream = listener.incoming().next().unwrap().unwrap();
                 assert_eq!(request(&stream).unwrap()["method"], "hello");
             }
             for index in 0..=3 {
                 let mut stream = loop {
-                    let (stream, _) = listener.accept().unwrap();
+                    let stream = listener.incoming().next().unwrap().unwrap();
                     if let Some(message) = request(&stream) {
                         assert_eq!(message["method"], "hello");
                         stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
@@ -173,7 +173,7 @@ mod tests {
                 assert_eq!(request(&stream).unwrap()["method"], "server.restart");
                 writeln!(stream, "{}", serde_json::json!({"id": 1, "result": {"stopped": true}})).unwrap();
             }
-            let (stream, _) = listener.accept().unwrap();
+            let stream = listener.incoming().next().unwrap().unwrap();
             stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
             let mut text = String::new();
             BufReader::new(&stream).read_line(&mut text).unwrap();

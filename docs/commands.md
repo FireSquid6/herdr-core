@@ -16,13 +16,14 @@ Usage: hc <command> [options]
 Terminals
   run <cmd|template> [task]   run it and wait like a shell (--bg: don't wait)
   ls                          list live terminals (--all: finished too)
+                              --table prints a table even when piped
   get <t>                     show one terminal
   attach [t]                  put this terminal on it (ctrl+\ detaches)
   read <t>                    print its screen and history
   kill <t>                    end its program
   rm <t>                      remove a finished terminal
   label <t> k=v...            set labels
-  keep <t> [--off]            replace lost programs with a shell (also run --keep)
+  keep <t> [--off]            recover lost terminals in place (also run --keep)
                               signal death recovers too; streams end on loss, reattach
 
 Talk to programs
@@ -33,6 +34,10 @@ Talk to programs
                               --children: your helpers). Use it instead of sleep.
   put <t> <file>              send a file beside it, print where it landed
 
+Machines
+  machine add|ls|login|update|rename|rm   machines over SSH or a command
+                              (--via 'fly ssh console -a x --pty=false -C')
+
 No terminal
   exec [--on m] <cmd>         run it, print exactly what it wrote, exit with its code
                               (-i: feed it what is piped in)
@@ -41,13 +46,13 @@ No terminal
                               in, or replace exact text (--old X --new Y)
 
 More
+  browser <op>                drive an approved browser tab in the running app
+  desktop <op>                open or drive an approved private desktop pane
   templates                   list templates
   events                      follow changes live
   server start|stop|status|restart
-                              stop parks kept terminals; next core start gives them shells
+                              stop parks kept terminals; next start resumes them or opens shells
   update [--version X|--from <file>]   latest release, at least X, or a build
-  machine add|ls|login|update|rename|rm   other machines, over ssh or a command
-                              (--via 'fly ssh console -a x --pty=false -C')
   connect                     the API over stdin/stdout (ssh box hc connect)
   schema                      the API as JSON Schema, for app builders
 
@@ -88,6 +93,77 @@ Options:
   -h, --help               Print help
 ```
 
+## hc browser
+
+```text
+Drive an approved browser tab in a running Herdr app (never starts core)
+
+Usage: hc browser [OPTIONS] <OP> [ARGS]...
+
+Arguments:
+  <OP>       Operation listed below
+  [ARGS]...  Positional operation fields
+
+Options:
+      --json                     JSON output even in a terminal
+      --record <RECORD>          Append this successful authenticated operation to a private JSONL file
+  -o, --output <OUTPUT>          Save a screenshot (PNG) or snapshot (JSON) to a new private file
+      --diff <DIFF>              Compare snapshot fields with a saved JSON snapshot
+      --compare <COMPARE>        Compare screenshot PNG bytes with a saved file
+      --follow                   Poll console and stream new entries, one JSON line each
+      --condition <CONDITION>    Wait or assertion condition
+      --timeout-ms <TIMEOUT_MS>  Wait budget in milliseconds (default 5000)
+      --pane <PANE>              App pane ID (HERDR_BROWSER_PANE)
+      --tab <TAB>                Browser tab ID (HERDR_BROWSER_TAB)
+      --token <TOKEN>            Private grant (prefer HERDR_BROWSER_TOKEN; argv may be visible)
+      --agent <AGENT>            Agent requesting approval
+      --mode <MODE>              Attach access: observe or control
+      --url <URL>                Open, navigate or mock URL
+      --place <PLACE>            Open placement
+      --space <SPACE>            Open in this space
+      --profile <PROFILE>        Open profile: ephemeral (default) or workspace
+      --ref <REF>                Element reference from snapshot
+      --value <VALUE>            Input, selection or expected substring
+      --key <KEY>                Key to press
+      --to <TO>                  Drag destination reference
+      --path <PATH>              Absolute upload path
+      --theme <THEME>            Browser theme
+      --expression <EXPRESSION>  Script for eval
+      --level <LEVEL>            Console level filter
+      --id <ID>                  Network request ID for response
+      --body <BODY>              Mock response body
+      --x <X>                    Pointer X coordinate
+      --y <Y>                    Pointer Y coordinate
+      --dx <DX>                  Horizontal scroll delta
+      --dy <DY>                  Vertical scroll delta
+      --width <WIDTH>            Viewport width
+      --height <HEIGHT>          Viewport height
+      --status <STATUS>          Mock HTTP status
+      --checked <CHECKED>        [possible values: true, false]
+      --eval                     Request script execution at attach
+      --sensitive                Request sensitive response access at attach
+      --upload                   Request uploads at attach
+      --full-page                Capture the entire page
+      --annotate                 Annotate snapshot or screenshot
+      --failed                   Only failed network requests
+  -h, --help                     Print help
+
+ls | open URL [--profile ephemeral|workspace] [--place PLACE] [--space SPACE]
+attach --pane P --tab T --agent NAME --mode observe|control [--eval] [--sensitive] [--upload]
+After approval, supply --pane, --tab and --token (prefer HERDR_BROWSER_PANE/TAB/TOKEN).
+tab new URL | detach | history | close | navigate URL | back | forward | reload | stop
+snapshot [--annotate] [--output FILE] [--diff FILE] | screenshot [--full-page] [--ref REF] [--annotate] [-o PNG] [--compare PNG]
+(inspect|styles|text|html|bounds|highlight|visible|click|dblclick|hover|focus) REF
+(fill|type|select) REF VALUE | press KEY [--ref REF] | check REF [--checked true|false] | drag REF TO
+scroll DX DY | upload REF PATH | viewport WIDTH HEIGHT | theme THEME | eval EXPRESSION
+wait CONDITION [VALUE] [--timeout-ms 5000] | assert CONDITION [VALUE] (zero timeout: check once)
+Conditions: visible/hidden REF, text/url/title/response SUBSTRING, no-console-errors, no-failed-requests.
+console [--level LEVEL] [--follow] | network [--failed] | response ID | mock URL [--status CODE] [--body BODY] | unmock
+replay FILE (run trusted JSONL steps on the current target)
+rpc (JSON-RPC browser.OP) | mcp (MCP tools browser_OP); one JSON line per message
+Use named flags instead of positional fields, e.g. click --x 20 --y 30.
+```
+
 ## hc connect
 
 ```text
@@ -99,6 +175,254 @@ Options:
       --json               JSON output even in a terminal
       --session <SESSION>  The hc session to reach, like HC_SESSION (one command that reads the same in sh, cmd and PowerShell)
   -h, --help               Print help
+```
+
+## hc desktop
+
+```text
+Work with a private desktop pane in a running Herdr app (never starts core)
+
+Usage: hc desktop [OPTIONS] <COMMAND>
+
+Commands:
+  open        Create a private desktop in the selected space, and return its creator grant
+  list        List desktop panes without revealing grants or runtime addresses
+  info        Read session status and capabilities (observe grant)
+  attach      Request a grant from the person using the app
+  detach      Revoke this grant and release its held input
+  close       Destroy the workspace, including its private files, and close the pane
+  exec        Launch an app with literal arguments (not a shell command); returns its launch PID
+  screenshot  Capture a workspace (or window) as a PNG; output defaults to JSON with PNG data
+  resize      Resize the workspace display (pixels)
+  input       Input: move, click, drag, button, scroll, key, keyState, type, release
+  clipboard   Read/write/clear the workspace's private text clipboard
+  window      Window management: list, focus, maximize, minimize, fullscreen, close, move, resize, wait
+  snapshot    Snapshot the workspace accessibility tree
+  ax          Act on an accessibility element: inspect, click, fill
+  help        Print this message or the help of the given subcommand(s)
+
+Options:
+      --json         JSON output even in a terminal
+      --pane <PANE>  Pane ID (defaults to HERDR_DESKTOP when not specified)
+  -h, --help         Print help
+```
+
+## hc desktop attach
+
+```text
+Request a grant from the person using the app
+
+Usage: hc desktop attach [OPTIONS] --agent <AGENT>
+
+Options:
+      --json           JSON output even in a terminal
+      --mode <MODE>    [default: observe] [possible values: observe, control]
+      --pane <PANE>    Pane ID (defaults to HERDR_DESKTOP when not specified)
+      --agent <AGENT>  Name shown in the approval prompt
+  -h, --help           Print help
+```
+
+## hc desktop ax
+
+```text
+Act on an accessibility element: inspect, click, fill
+
+Usage: hc desktop ax [OPTIONS] <ACTION> [PARAMS]
+
+Arguments:
+  <ACTION>  One of inspect, click or fill
+  [PARAMS]  [default: {}]
+
+Options:
+      --json         JSON output even in a terminal
+      --pane <PANE>  Pane ID (defaults to HERDR_DESKTOP when not specified)
+  -h, --help         Print help
+```
+
+## hc desktop clipboard
+
+```text
+Read/write/clear the workspace's private text clipboard
+
+Usage: hc desktop clipboard [OPTIONS] <ACTION> [PARAMS]
+
+Arguments:
+  <ACTION>  One of read, write or clear
+  [PARAMS]  [default: {}]
+
+Options:
+      --json         JSON output even in a terminal
+      --pane <PANE>  Pane ID (defaults to HERDR_DESKTOP when not specified)
+  -h, --help         Print help
+```
+
+## hc desktop close
+
+```text
+Destroy the workspace, including its private files, and close the pane
+
+Usage: hc desktop close [OPTIONS]
+
+Options:
+      --confirm      Confirm deletion of all private session files
+      --json         JSON output even in a terminal
+      --pane <PANE>  Pane ID (defaults to HERDR_DESKTOP when not specified)
+  -h, --help         Print help
+```
+
+## hc desktop detach
+
+```text
+Revoke this grant and release its held input
+
+Usage: hc desktop detach [OPTIONS]
+
+Options:
+      --json         JSON output even in a terminal
+      --pane <PANE>  Pane ID (defaults to HERDR_DESKTOP when not specified)
+  -h, --help         Print help
+```
+
+## hc desktop exec
+
+```text
+Launch an app with literal arguments (not a shell command); returns its launch PID
+
+Usage: hc desktop exec [OPTIONS] <ARGV>...
+
+Arguments:
+  <ARGV>...  Executable followed by its arguments
+
+Options:
+      --cwd <CWD>    Absolute working directory on the desktop host
+      --json         JSON output even in a terminal
+      --pane <PANE>  Pane ID (defaults to HERDR_DESKTOP when not specified)
+  -h, --help         Print help
+```
+
+## hc desktop info
+
+```text
+Read session status and capabilities (observe grant)
+
+Usage: hc desktop info [OPTIONS]
+
+Options:
+      --json         JSON output even in a terminal
+      --pane <PANE>  Pane ID (defaults to HERDR_DESKTOP when not specified)
+  -h, --help         Print help
+```
+
+## hc desktop input
+
+```text
+Input: move, click, drag, button, scroll, key, keyState, type, release
+
+Usage: hc desktop input [OPTIONS] <ACTION> [PARAMS]
+
+Arguments:
+  <ACTION>  Input operation, e.g. click
+  [PARAMS]  [default: {}]
+
+Options:
+      --json         JSON output even in a terminal
+      --pane <PANE>  Pane ID (defaults to HERDR_DESKTOP when not specified)
+  -h, --help         Print help
+```
+
+## hc desktop list
+
+```text
+List desktop panes without revealing grants or runtime addresses
+
+Usage: hc desktop list [OPTIONS]
+
+Options:
+      --json         JSON output even in a terminal
+      --pane <PANE>  Pane ID (defaults to HERDR_DESKTOP when not specified)
+  -h, --help         Print help
+```
+
+## hc desktop open
+
+```text
+Create a private desktop in the selected space, and return its creator grant
+
+Usage: hc desktop open [OPTIONS]
+
+Options:
+      --json             JSON output even in a terminal
+      --pane <PANE>      Pane ID (defaults to HERDR_DESKTOP when not specified)
+      --place <PLACE>    [default: tab] [possible values: tab, right, down]
+      --space <SPACE>    Target space ID; defaults to the active space
+      --width <WIDTH>    Initial width in pixels
+      --height <HEIGHT>  Initial height in pixels
+  -h, --help             Print help
+```
+
+## hc desktop resize
+
+```text
+Resize the workspace display (pixels)
+
+Usage: hc desktop resize [OPTIONS] <WIDTH> <HEIGHT>
+
+Arguments:
+  <WIDTH>   Display width in pixels
+  <HEIGHT>  Display height in pixels
+
+Options:
+      --json         JSON output even in a terminal
+      --pane <PANE>  Pane ID (defaults to HERDR_DESKTOP when not specified)
+  -h, --help         Print help
+```
+
+## hc desktop screenshot
+
+```text
+Capture a workspace (or window) as a PNG; output defaults to JSON with PNG data
+
+Usage: hc desktop screenshot [OPTIONS]
+
+Options:
+      --json             JSON output even in a terminal
+  -o, --output <OUTPUT>  Save the PNG to this local path
+      --pane <PANE>      Pane ID (defaults to HERDR_DESKTOP when not specified)
+      --window <WINDOW>  Capture only this window ID
+  -h, --help             Print help
+```
+
+## hc desktop snapshot
+
+```text
+Snapshot the workspace accessibility tree
+
+Usage: hc desktop snapshot [OPTIONS] [PARAMS]
+
+Arguments:
+  [PARAMS]  [default: {}]
+
+Options:
+      --json         JSON output even in a terminal
+      --pane <PANE>  Pane ID (defaults to HERDR_DESKTOP when not specified)
+  -h, --help         Print help
+```
+
+## hc desktop window
+
+```text
+Window management: list, focus, maximize, minimize, fullscreen, close, move, resize, wait
+
+Usage: hc desktop window [OPTIONS] <ACTION> [PARAMS]
+
+Arguments:
+  <ACTION>  Window operation, e.g. list or focus
+  [PARAMS]  [default: {}]
+
+Options:
+      --json         JSON output even in a terminal
+      --pane <PANE>  Pane ID (defaults to HERDR_DESKTOP when not specified)
+  -h, --help         Print help
 ```
 
 ## hc events
@@ -113,6 +437,7 @@ Options:
       --terminal <TERMINAL>        Only this terminal
       --children-of <CHILDREN_OF>  Only children of this terminal
       --label <K=V>                Only terminals carrying all of these labels (repeatable)
+      --doc <NAME>                 Documents by name (repeatable); a name ending in `*` is a prefix. Naming narrows, so documents alone hear only them — name a terminal for both
   -h, --help                       Print help
 ```
 
@@ -311,26 +636,28 @@ List live terminals
 Usage: hc ls [OPTIONS]
 
 Options:
-      --all          Include finished terminals
-      --json         JSON output even in a terminal
-      --label <K=V>  Only terminals carrying all of these labels (repeatable)
-  -h, --help         Print help
+      --all           Include finished terminals
+      --json          JSON output even in a terminal
+      --on <MACHINE>  List terminals on another machine (see `hc machine ls`)
+      --label <K=V>   Only terminals carrying all of these labels (repeatable)
+      --table         Print a table even when output is piped
+  -h, --help          Print help
 ```
 
 ## hc machine
 
 ```text
-Other machines, reached over ssh
+Other machines
 
 Usage: hc machine [OPTIONS] <COMMAND>
 
 Commands:
   add     Add a machine you reach with ssh: hc machine add vps
-  ls      List the machines added here
+  ls      List machines
   login   Log in again (a password or code) after the machine says it needs one. On Windows: reconnect once its SSH keys work
   update  Copy this hc there and restart hc there (its terminals keep running)
   rename  Give a machine a new name here
-  rm      Forget a machine (its terminals keep running there)
+  rm      Forget a machine
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -351,7 +678,7 @@ Arguments:
 Options:
       --json               JSON output even in a terminal
       --via <COMMAND>      Reach it with this command instead of ssh: it is given a shell line to run there as its last argument, like ssh (`ssh -p 2222 -i key user@ip`, `fly ssh console -a app --pty=false -C`). It must pass bytes both ways untouched and ask nothing. Needs --name. On Windows, a program and its arguments (CommandLineToArgvW split, no shell), with the remote line appended as one argument, no console window; Unix stays an sh line. WSL: --via 'wsl.exe -d Ubuntu -e sh -c' --name wsl
-      --temp               Mark it short-lived (a sandbox for a task), so clients can show it apart from machines that stay. hc treats it like any other; remove it with `hc machine rm`
+      --hidden             Hide from interactive pickers and client sidebars (e.g. short-lived sandboxes). hc treats it like any other machine; remove it with `hc machine rm`
       --install            Copy this hc there when it has none or one too old, without asking (for scripts; in a terminal you are asked)
       --name <NAME>        What to call it here (default: the target's host)
       --session <SESSION>  The hc session on that machine (default: its default)
@@ -376,7 +703,7 @@ Options:
 ## hc machine ls
 
 ```text
-List the machines added here
+List machines
 
 Usage: hc machine ls [OPTIONS]
 
@@ -404,7 +731,7 @@ Options:
 ## hc machine rm
 
 ```text
-Forget a machine (its terminals keep running there)
+Forget a machine
 
 Usage: hc machine rm [OPTIONS] <MACHINE>
 
@@ -413,6 +740,7 @@ Arguments:
 
 Options:
       --json  JSON output even in a terminal
+      --ssh   Remove only the SSH entry, even when a network device has the same name
   -h, --help  Print help
 ```
 
@@ -499,7 +827,7 @@ Options:
       --no-notify          Don't type notes about it into its parent
       --outlive-parent     Keep it running when its parent's program ends (by default it ends too)
       --rm                 Remove it right after it exits (once a waiting parent has the exit code)
-      --keep               Replace lost programs with a shell in place, never re-run the original command
+      --keep               Recover a lost terminal in place using its OSC 7577 resume command, if available, or a shell
       --bg                 Start it and come back at once (a server, several workers)
       --timeout <TIMEOUT>  Seconds before a wait checks in, leaving it running (default: config `wait_timeout`, else 180)
   -h, --help               Print help
@@ -545,10 +873,10 @@ Start, stop or inspect the core
 Usage: hc server [OPTIONS] <COMMAND>
 
 Commands:
-  start    
+  start    Start a stopped core using this shell's environment
   stop     
   status   
-  restart  Restart the core (e.g. after an update); programs keep running
+  restart  Restart the core with its existing environment. Running programs stay alive
   help     Print this message or the help of the given subcommand(s)
 
 Options:
@@ -559,19 +887,28 @@ Options:
 ## hc server restart
 
 ```text
-Restart the core (e.g. after an update); programs keep running
+Restart the core with its existing environment. Running programs stay alive.
+
+If the core is stopped, it starts with the platform's default environment. Use --fresh to take this shell's environment.
 
 Usage: hc server restart [OPTIONS]
 
 Options:
-      --fresh  Take this shell's environment for new terminals; run from a terminal outside Herdr
-      --json   JSON output even in a terminal
-  -h, --help   Print help
+      --fresh
+          Take this shell's environment for new terminals; run from a terminal outside Herdr
+
+      --json
+          JSON output even in a terminal
+
+  -h, --help
+          Print help (see a summary with '-h')
 ```
 
 ## hc server start
 
 ```text
+Start a stopped core using this shell's environment
+
 Usage: hc server start [OPTIONS]
 
 Options:
@@ -639,9 +976,9 @@ Arguments:
 
 Options:
       --children <CHILDREN>
-          Wait on children instead: all = until none is working, any = next news or a message to you.
+          Wait on children. Use all until none is working, or any for news or a message to you.
           
-          `all`: until none of the children is working (one that hasn't reported yet counts as working). `any`: the parent's unseen news (a turn ended, it blocked, it hit an error, it exited), else the next child to stop working; for the parent itself, also a message typed into it while it worked (reason `message`). A child with a sent launch task counts as working until its turn advances past delivery, or it reports done, blocked, error, or exits. Startup idle does not complete that task in either mode. Without a launch task, idle still counts as stopped.
+          `all`: until none of the children is working (one that hasn't reported yet counts as working). `any`: the parent's unseen news (a turn ended, it blocked, it hit an error, it exited), else the next child to stop working. For the parent itself, a message typed into it while it worked also ends the wait (reason `message`). With no news, message, or working child, `any` returns immediately. A child with a sent launch task counts as working until its turn advances past delivery, or it reports done, blocked, error, or exits. Startup idle does not complete that task in either mode. Without a launch task, idle still counts as stopped.
           
           [possible values: any, all]
 

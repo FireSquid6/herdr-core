@@ -48,6 +48,7 @@ fn fresh_restart_replaces_the_base_without_losing_live_programs() {
     let mut s = Session::new();
     s.env.push(("NO_COLOR".into(), "1".into()));
     s.env.push(("FOO".into(), "dirty".into()));
+    s.json(&["server", "start"]);
     let t = run(&s, &["sleep", "100"]);
     let pid = get(&s, &t)["pid"].as_i64().unwrap();
     let core_pid = s.json(&["server", "status"])["pid"].clone();
@@ -100,6 +101,37 @@ fn a_holder_winning_the_restart_race_restores_the_callers_environment() {
     let out = s.hc(&["exec", "printf '%s|%s' \"$HC_RESTART_VALUE\" \"$HC_CALLER_ONLY\""]);
     assert!(out.status.success());
     assert_eq!(String::from_utf8_lossy(&out.stdout), "|fresh");
+}
+
+/// The install recipe's restart: a build shell's variables never reach terminals.
+fn script_restart(s: &Session) {
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/restart-core.sh");
+    let out = s.program("sh").arg(script).arg(&s.bin).stdin(std::process::Stdio::null()).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
+
+#[test]
+fn the_install_restart_starts_a_missing_core_without_the_callers_environment() {
+    let mut s = Session::new();
+    s.env.push(("FOO_LEAK".into(), "1".into()));
+    script_restart(&s);
+    let probe = "printf '%s|%s' \"${FOO_LEAK-unset}\" \"$HOME\"";
+    let out = s.hc(&["exec", probe]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), format!("unset|{}", s.root.display()));
+}
+
+#[test]
+fn the_install_restart_keeps_a_running_cores_environment() {
+    let mut s = Session::new();
+    s.env.push(("FOO_KEPT".into(), "1".into()));
+    let core_pid = s.json(&["server", "start"])["pid"].clone();
+    s.env.retain(|(key, _)| key != "FOO_KEPT");
+    s.env.push(("FOO_LEAK".into(), "1".into()));
+    script_restart(&s);
+    assert_ne!(s.json(&["server", "status"])["pid"], core_pid);
+    let out = s.hc(&["exec", "printf '%s|%s' \"${FOO_KEPT-unset}\" \"${FOO_LEAK-unset}\""]);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "1|unset");
 }
 
 #[test]
@@ -204,6 +236,37 @@ fn saved_restart(s: &Session) -> Vec<u8> {
 }
 
 #[test]
+fn a_restart_does_not_inherit_a_parent_panes_resume_token() {
+    use std::ffi::{OsStr, OsString};
+    let mut s = Session::new();
+    s.env.push(("OSC7577_TOKEN".into(), "dummy-parent-token".into()));
+    if cfg!(target_os = "linux") {
+        let core = s.json(&["server", "start"])["pid"].as_u64().unwrap();
+        let env = std::fs::read(format!("/proc/{core}/environ")).unwrap();
+        assert!(!env.split(|byte| *byte == 0).any(|entry| entry.starts_with(b"OSC7577_TOKEN=")));
+    }
+    let handoff = saved_restart(&s);
+    let mut note: serde_json::Value = serde_json::from_slice(&handoff).unwrap();
+    let vars: Vec<(OsString, OsString)> = serde_json::from_value(note["vars"].clone()).unwrap();
+    assert!(!vars.iter().any(|(key, _)| key == "OSC7577_TOKEN"));
+    // Old cores could leave the token in a handoff. The next core must discard it too.
+    note["vars"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::to_value((OsStr::new("OSC7577_TOKEN"), OsStr::new("dummy-parent-token"))).unwrap());
+    std::fs::write(snapshot(&s), serde_json::to_vec(&note).unwrap()).unwrap();
+
+    let t = run(&s, &["sh", "-c", "printf 'token=%s\\n' \"${OSC7577_TOKEN-unset}\"; sleep 60"]);
+    wait_until("the pane has output", || text(&s, &t).contains("token="));
+    assert!(!text(&s, &t).contains("dummy-parent-token"));
+    if cfg!(target_os = "linux") {
+        let holder = s.json(&["server", "status"])["holder"]["pid"].as_u64().unwrap();
+        let env = std::fs::read(format!("/proc/{holder}/environ")).unwrap();
+        assert!(!env.split(|byte| *byte == 0).any(|entry| entry.starts_with(b"OSC7577_TOKEN=")));
+    }
+}
+
+#[test]
 fn a_core_started_directly_restores_the_snapshot_before_adopting_holders() {
     use std::os::unix::ffi::OsStringExt;
     use std::process::Stdio;
@@ -282,6 +345,7 @@ fn invalid_or_stale_snapshots_leave_the_fresh_environment_intact() {
         }
         s.env.retain(|(key, _)| key != "HC_RESTART_VALUE");
         s.env.push(("HC_RESTART_VALUE".into(), "fresh".into()));
+        s.json(&["server", "start"]);
         let out = s.hc(&["exec", "printf '%s' \"$HC_RESTART_VALUE\""]);
         assert!(out.status.success(), "{bad}: {out:?}");
         assert_eq!(String::from_utf8_lossy(&out.stdout), "fresh", "{bad}");
@@ -365,6 +429,7 @@ fn sigterm_leaves_no_environment_for_the_next_fresh_start() {
     assert!(!snapshot(&s).exists());
     s.env.retain(|(key, _)| key != "HC_RESTART_VALUE");
     s.env.push(("HC_RESTART_VALUE".into(), "fresh".into()));
+    s.json(&["server", "start"]);
     let out = s.hc(&["exec", "printf '%s' \"$HC_RESTART_VALUE\""]);
     assert_eq!(String::from_utf8_lossy(&out.stdout), "fresh");
 }

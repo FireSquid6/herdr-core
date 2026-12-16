@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-#[derive(Serialize, Deserialize, JsonSchema, Clone)]
+#[derive(Serialize, Deserialize, JsonSchema, Clone, PartialEq, Eq)]
 pub struct CoreInfo {
     /// Permanent random id, reset only when state is wiped.
     pub id: String,
@@ -19,6 +19,107 @@ pub struct CoreInfo {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 pub struct Empty {}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserParams {
+    /// Paired network machine name or id (required).
+    pub on: String,
+    /// Secret capability: 16 fresh random bytes as 32 lowercase hex digits.
+    #[schemars(regex(pattern = r"^[0-9a-f]{32}$"))]
+    pub session: String,
+    /// Worker JSON object, at most 256 KiB. op: open, poll or close.
+    pub request: serde_json::Map<String, serde_json::Value>,
+}
+
+pub type BrowserResult = serde_json::Map<String, serde_json::Value>;
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DesktopParams {
+    /// Required paired Herdr Network destination. Never falls back to the local host.
+    pub on: String,
+    /// Private worker lease, 16 random bytes encoded as lowercase hex.
+    #[schemars(regex(pattern = r"^[0-9a-f]{32}$"))]
+    pub session: String,
+    /// Desktop worker message (open, poll or close), at most 256 KiB.
+    pub request: serde_json::Map<String, serde_json::Value>,
+}
+
+pub type DesktopResult = serde_json::Map<String, serde_json::Value>;
+
+pub use crate::network::{
+    NetworkAccessResult, NetworkBlockResult, NetworkInviteCancelResult, NetworkInviteCreateParams, NetworkInviteResult,
+    NetworkLeaveResult, NetworkLoginCancelResult, NetworkLoginStartParams, NetworkLoginStartResult,
+    NetworkLoginWaitResult, NetworkRelaysResult, NetworkStatusResult, PendingInviteSummary, RelayEndpointView,
+};
+
+#[derive(Serialize, JsonSchema)]
+pub struct NetworkInviteListResult {
+    pub invites: Vec<PendingInviteSummary>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct NetworkInviteCancelParams {
+    /// Pending invite id or prefix; omit to cancel all pending invites.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct NetworkRelaysParams {
+    /// New self-hosted relay endpoint list.
+    pub relays: Vec<RelayEndpointView>,
+    /// Optional one-time claim token when migrating to a newly provisioned self-hosted relay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim_token: Option<String>,
+}
+
+fn parse_on_off(s: &str) -> Result<bool, String> {
+    match s.to_ascii_lowercase().as_str() {
+        "on" | "true" => Ok(true),
+        "off" | "false" => Ok(false),
+        _ => Err(format!("expected on or off, got {s:?}")),
+    }
+}
+
+#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
+pub struct MachineAccessParams {
+    /// Network device name or key prefix.
+    #[serde(alias = "member")]
+    pub machine: String,
+    /// Who may connect to this device: everyone, nobody, or comma-separated names/keys.
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inbound: Option<String>,
+    /// Who this device may connect to: everyone, off, or comma-separated names/keys.
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outbound: Option<String>,
+    /// Promote or demote admin privileges (on|off).
+    #[arg(long, value_name = "on|off", value_parser = parse_on_off)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin: Option<bool>,
+    /// Set a new expiry duration from now (e.g. 2h, 7d).
+    #[arg(long, value_name = "DURATION", conflicts_with = "no_expiry")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extend: Option<String>,
+    /// Remove expiry so the device does not expire.
+    #[arg(long, conflicts_with = "extend")]
+    #[serde(default)]
+    pub no_expiry: bool,
+}
+
+#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
+pub struct MachineBlockParams {
+    /// Network device name or key prefix.
+    #[serde(alias = "member")]
+    pub machine: String,
+    /// Allow this device again under the network's access rules.
+    #[serde(default)]
+    #[arg(long)]
+    pub off: bool,
+}
 
 // Request types below are both the API's params (serde, schema) and the CLI's
 // arguments (clap): one definition, one doc comment for `--help` and schema.
@@ -123,6 +224,11 @@ pub struct HelloResult {
     /// OS login inherited by this core. Absent when unavailable or unsupported.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub login_session: Option<crate::platform::LoginSession>,
+    /// True: systemd lingering is enabled; false: programs stop at last logout.
+    /// Null: unsupported, not applicable or unknown.
+    pub keeps_running_after_logout: Option<bool>,
+    /// Account for the administrator's loginctl enable-linger command.
+    pub logout_linger_user: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema, Clone)]
@@ -151,6 +257,11 @@ pub struct StatusResult {
     /// system package manager): it updates hc, `hc update` won't.
     /// Null for a replaceable plain install.
     pub installed_by: Option<String>,
+    /// True: systemd lingering is enabled; false: programs stop at last logout.
+    /// Null: unsupported, not applicable or unknown. Checked on every request.
+    pub keeps_running_after_logout: Option<bool>,
+    /// Account for the administrator's loginctl enable-linger command.
+    pub logout_linger_user: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -220,7 +331,7 @@ pub struct RunParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<String>,
     /// Initial size before the program starts. Omitted: the configured
-    /// headless size (default 200 columns by 120 rows). Later viewers resize normally.
+    /// headless size (default 200 columns by 120 rows). Viewer claims set later sizes.
     #[arg(skip)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<InitialSize>,
@@ -273,7 +384,7 @@ pub struct RunParams {
     #[arg(long)]
     #[serde(default)]
     pub rm: bool,
-    /// Replace lost programs with a shell in place, never re-run the original command.
+    /// Recover a lost terminal in place using its OSC 7577 resume command, if available, or a shell.
     #[arg(long)]
     #[serde(default)]
     pub keep: bool,
@@ -312,6 +423,10 @@ pub struct ListParams {
     #[arg(long)]
     #[serde(default)]
     pub all: bool,
+    /// List terminals on another machine (see `hc machine ls`).
+    #[arg(long, value_name = "MACHINE")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<String>,
     /// Only terminals carrying all of these labels (repeatable).
     #[arg(long = "label", value_name = "K=V")]
     #[serde(default, with = "label_map")]
@@ -321,14 +436,14 @@ pub struct ListParams {
 
 #[derive(Serialize, JsonSchema)]
 pub struct ListResult {
-    /// This machine's terminals, then each connected machine's (`machine/t7`).
+    /// The requested machine's terminals (`machine/t7`), or this machine's
+    /// terminals followed by each connected machine's.
     #[schemars(with = "Vec<Public>")]
     pub terminals: Vec<serde_json::Value>,
     /// Finished terminals left out (see `all`).
     pub hidden_finished: usize,
     /// Machines added here and their lines: one that is not connected is
     /// listed here, not waited on.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub machines: Vec<crate::remote::MachineView>,
 }
 
@@ -377,8 +492,11 @@ pub struct ReadResult {
     pub complete: bool,
     /// "screen", "history", or "stitched" (a full-screen app, read by scrolling it).
     pub how: String,
-    /// Why only the screen: "working", "blocked" or "error" (a full-screen app
-    /// is not scrolled in these states).
+    /// Why it is incomplete. Only the screen: "working", "blocked" or "error"
+    /// (a full-screen app is not scrolled in these states). Stitched: "gap" (it
+    /// scrolled past blank rows taller than the screen, like a picture; text on
+    /// both sides is there, rows in between may be missing) or "unaligned" (it
+    /// lost its place; what it read before that is there).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
 }
@@ -396,6 +514,10 @@ pub struct AttachParams {
     #[arg(skip)]
     #[serde(default)]
     pub resize_notifications: bool,
+    /// Understands ordered SIZE_CONTROL before paint and for live updates.
+    #[arg(skip)]
+    #[serde(default)]
+    pub size_control: bool,
     /// Scrollback lines to show first (main screen only).
     #[arg(long, default_value_t = 0)]
     #[serde(default)]
@@ -409,7 +531,7 @@ pub struct AttachParams {
     #[arg(skip)]
     #[serde(default)]
     pub display: crate::viewers::Display,
-    /// Back after a dropped line: sets the size only once active again.
+    /// Join passively. With no leader, take control only if the grid matches or has never been set.
     #[arg(skip)]
     #[serde(default)]
     pub resumed: bool,
@@ -430,6 +552,8 @@ pub struct AttachResult {
     pub resize_notifications: bool,
     /// The entire attach path accepts AUTOMATIC_INPUT (kind 6). Absent means use DATA.
     pub automatic_input: bool,
+    /// The entire attach path supports ordered SIZE_CONTROL (kind 7).
+    pub size_control: bool,
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema, Default)]
@@ -445,6 +569,11 @@ pub struct SubscribeParams {
     #[serde(default, with = "label_map")]
     #[schemars(with = "BTreeMap<String, String>")]
     pub labels: Vec<Label>,
+    /// Documents by name (repeatable); a name ending in `*` is a prefix. Naming
+    /// narrows, so documents alone hear only them — name a terminal for both.
+    #[arg(long = "doc", value_name = "NAME")]
+    #[serde(default)]
+    pub docs: Vec<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -512,12 +641,13 @@ pub struct SendResult {
 pub struct WaitParams {
     /// The terminal; with `children`, whose children (default: the caller).
     pub terminal: Option<String>,
-    /// Wait on children instead: all = until none is working, any = next news or a message to you.
+    /// Wait on children. Use all until none is working, or any for news or a message to you.
     ///
     /// `all`: until none of the children is working (one that hasn't reported
     /// yet counts as working). `any`: the parent's unseen news (a turn ended, it
-    /// blocked, it hit an error, it exited), else the next child to stop working; for the parent
-    /// itself, also a message typed into it while it worked (reason `message`).
+    /// blocked, it hit an error, it exited), else the next child to stop working.
+    /// For the parent itself, a message typed into it while it worked also ends the wait
+    /// (reason `message`). With no news, message, or working child, `any` returns immediately.
     /// A child with a sent launch task counts as working until its turn advances
     /// past delivery, or it reports done, blocked, error, or exits. Startup idle
     /// does not complete that task in either mode. Without a launch task, idle
@@ -590,6 +720,44 @@ pub struct PutResult {
     /// Where it landed, as the terminal's machine sees it.
     pub path: String,
     pub bytes: usize,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct PutBeginParams {
+    /// The terminal: `t7` or a name, on this core.
+    pub terminal: String,
+    /// The file's name, as for terminal.put.
+    pub name: String,
+    /// Its whole size in raw bytes; at most 8 MB.
+    pub bytes: usize,
+    /// Names this transfer in its pieces: 16 to 64 hex digits the sender picks.
+    pub transfer: String,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct PutBeginResult {
+    /// The transfer, as begun.
+    pub transfer: String,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct PutPieceParams {
+    pub transfer: String,
+    /// Where these bytes start: exactly the bytes received so far.
+    pub offset: usize,
+    /// The bytes, base64; at most 1 MB raw.
+    pub data: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct PutPieceResult {
+    /// Bytes received so far.
+    pub bytes: usize,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct PutTransferParams {
+    pub transfer: String,
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
@@ -753,11 +921,11 @@ pub struct MachineAddParams {
     #[arg(long, value_name = "COMMAND")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<String>,
-    /// Mark it short-lived (a sandbox for a task), so clients can show it apart
-    /// from machines that stay. hc treats it like any other; remove it with
+    /// Hide from interactive pickers and client sidebars (e.g. short-lived
+    /// sandboxes). hc treats it like any other machine; remove it with
     /// `hc machine rm`.
-    #[arg(long = "temp")]
-    #[serde(default)]
+    #[arg(long = "hidden", alias = "temp")]
+    #[serde(default, alias = "hidden")]
     pub temporary: bool,
     /// Copy this hc there when it has none or one too old, without asking
     /// (for scripts; in a terminal you are asked).
@@ -777,6 +945,16 @@ pub struct MachineAddParams {
 pub struct MachineParams {
     /// The machine's name.
     pub machine: String,
+}
+
+#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
+pub struct MachineRmParams {
+    /// The machine's name.
+    pub machine: String,
+    /// Remove only the SSH entry, even when a network device has the same name.
+    #[arg(long = "ssh")]
+    #[serde(default)]
+    pub ssh_only: bool,
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]

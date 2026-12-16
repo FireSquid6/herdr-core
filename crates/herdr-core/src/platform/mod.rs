@@ -5,13 +5,183 @@
 mod session;
 pub use session::{LoginSession, holder_current};
 
+/// Windows core and holder endpoints can alias in the shared pipe namespace.
+pub(crate) const HOLDER_CAN_ALIAS_CORE: bool = cfg!(windows);
+
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
 pub use unix::*;
 
+#[cfg(unix)]
+mod unix_resume;
+#[cfg(unix)]
+pub(crate) use unix_resume::*;
+#[cfg(windows)]
+mod windows_resume;
+#[cfg(windows)]
+pub(crate) use windows_resume::*;
+
+pub(crate) struct ResumeProcess {
+    pub identity: crate::resume::Identity,
+    pub parent: u32,
+    pub user: String,
+}
+
+pub(crate) enum ProcessState {
+    Alive(ResumeProcess),
+    Gone,
+    Unknown,
+}
+
+pub(crate) fn resume_env(key: &std::ffi::OsStr) -> bool {
+    environment_key_eq(key, crate::resume::TOKEN)
+}
+
+pub(crate) fn resume_executable() -> std::io::Result<std::path::PathBuf> {
+    let exe = std::env::current_exe()?;
+    if exe.is_file() {
+        return Ok(exe);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        if let Some(path) = exe.as_os_str().as_bytes().strip_suffix(b" (deleted)") {
+            let path = std::path::Path::new(std::ffi::OsStr::from_bytes(path));
+            if path.is_file() {
+                return Ok(path.to_path_buf());
+            }
+        }
+    }
+    Err(std::io::ErrorKind::NotFound.into())
+}
+
 #[cfg(target_os = "linux")]
 pub mod systemd;
+#[cfg(unix)]
+mod unix_login;
+
+const SESSION_PATHS: &[&str] = &[
+    "HOME",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "XDG_STATE_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_RUNTIME_DIR",
+    "HC_SESSION",
+    "HC_SOCKET",
+];
+
+pub(crate) const LOGIN_CAPTURE: &str = "HC_LOGIN_CAPTURE";
+
+const CORE_INPUTS: &[&str] = &[
+    "HC_SESSION",
+    "HC_SOCKET",
+    "HC_INSTALL_DIR",
+    "HERDR_RELEASES_URL",
+    "HERDR_BROWSER_WORKER",
+    "HERDR_DESKTOP_WORKER",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "XDG_RUNTIME_DIR",
+    "HC_DRAFT_MS",
+    "HC_FOREGROUND_MS",
+    "HC_HEARTBEAT_MS",
+    "HC_HOLDER_GRACE_MS",
+    "HC_IMAGE_ANSWER_MS",
+    "HC_QUIET_MS",
+    "HC_READY_MS",
+    "HC_RECONNECT_MS",
+    "HC_RETAIN_MS",
+    "HC_SETTLE_MS",
+    "HC_SPAWN_MS",
+    "HC_SSH",
+    "HC_STARTED_MS",
+    "HC_STITCH_MS",
+    "HC_TRANSPORT",
+    "HTTP_PROXY",
+    "http_proxy",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "NO_PROXY",
+    "no_proxy",
+    "SSL_CERT_FILE",
+];
+
+pub(crate) fn capturing_login() -> bool {
+    #[cfg(unix)]
+    return std::env::var_os(LOGIN_CAPTURE).is_some();
+    #[cfg(windows)]
+    false
+}
+
+pub(crate) fn dump_login_environment() -> Option<i32> {
+    #[cfg(unix)]
+    return unix_login::maybe_dump();
+    #[cfg(windows)]
+    None
+}
+
+/// Build the new core's environment. Return whether it replaces the launcher's environment.
+pub(crate) fn core_environment(cmd: &mut std::process::Command, state: &std::path::Path, implicit: bool) -> bool {
+    #[cfg(unix)]
+    if let Some(env) = unix_login::environment(cmd.get_program(), state, implicit) {
+        if !implicit {
+            for (key, _) in std::env::vars_os() {
+                if !env.contains_key(&key) {
+                    cmd.env_remove(key);
+                }
+            }
+        }
+        cmd.envs(env);
+    }
+    #[cfg(windows)]
+    if implicit {
+        let mut env = std::collections::BTreeMap::new();
+        if let Err(error) = windows_env::refresh(&mut env) {
+            use std::io::Write;
+            if let Ok(mut log) = std::fs::OpenOptions::new().create(true).append(true).open(state.join("core.log")) {
+                let _ = writeln!(log, "core: cannot read Windows user environment: {error}");
+            }
+            for name in [
+                "SystemRoot",
+                "windir",
+                "ComSpec",
+                "PATHEXT",
+                "SystemDrive",
+                "TEMP",
+                "TMP",
+                "PATH",
+                "ProgramFiles",
+                "ProgramFiles(x86)",
+                "ProgramW6432",
+                "ProgramData",
+                "CommonProgramFiles",
+                "CommonProgramFiles(x86)",
+                "CommonProgramW6432",
+                "OS",
+                "PROCESSOR_ARCHITECTURE",
+                "NUMBER_OF_PROCESSORS",
+            ] {
+                if !env.keys().any(|key| key.eq_ignore_ascii_case(name))
+                    && let Ok(value) = std::env::var(name)
+                {
+                    env.insert(name.into(), value);
+                }
+            }
+        }
+        cmd.env_clear().envs(env);
+        for &name in CORE_INPUTS.iter().chain(&["USERPROFILE", "LOCALAPPDATA", "APPDATA", "USERNAME"]) {
+            if let Some(value) = std::env::var_os(name) {
+                cmd.env(name, value);
+            }
+        }
+    }
+    implicit
+}
 
 #[cfg(target_os = "macos")]
 mod macos_appkit;
@@ -25,6 +195,25 @@ mod macos_responsibility;
 mod macos_session;
 #[cfg(target_os = "macos")]
 mod macos_shutdown;
+
+/// Whether this core's systemd user manager stays alive after the last logout,
+/// and the account an administrator can enable lingering for.
+pub fn logout_linger() -> (Option<bool>, Option<String>) {
+    #[cfg(target_os = "linux")]
+    {
+        systemd::logout_linger()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        (None, None)
+    }
+}
+
+/// Refresh logout survival away from request handling.
+pub fn start_logout_linger() {
+    #[cfg(target_os = "linux")]
+    systemd::start_logout_linger();
+}
 
 /// Whether foreground observations can distinguish a shell from its jobs.
 pub fn foreground_tracks_jobs() -> bool {
@@ -144,10 +333,10 @@ pub fn verify_release_bundle(path: &std::path::Path) -> std::io::Result<()> {
 
 /// macOS cores leave the app's process coalition; holders inherit the core's.
 #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
-pub fn spawn_core_job(cmd: &mut std::process::Command, log: &std::path::Path) -> bool {
+pub fn spawn_core_job(cmd: &mut std::process::Command, log: &std::path::Path, clean: bool) -> bool {
     #[cfg(target_os = "macos")]
-    if cmd.get_args().next() == Some(std::ffi::OsStr::new("serve")) {
-        return macos_launchd::spawn(cmd, log);
+    if cmd.get_args().eq(["serve"]) {
+        return macos_launchd::spawn(cmd, log, clean);
     }
     false
 }
@@ -187,11 +376,20 @@ mod windows;
 #[cfg(windows)]
 pub use windows::*;
 #[cfg(windows)]
+#[path = "windows_console.rs"]
+pub mod console;
+#[cfg(windows)]
+mod windows_pty;
+#[cfg(windows)]
+pub use windows_pty::*;
+#[cfg(windows)]
 mod windows_exec;
 #[cfg(windows)]
 pub use windows_exec::*;
 #[cfg(windows)]
 mod windows_env;
+#[cfg(windows)]
+mod windows_foreground;
 #[cfg(windows)]
 mod windows_session;
 
@@ -259,20 +457,8 @@ pub(crate) fn restored_environment(
     let forwarded = SSH_LOGIN.iter().any(|name| current.contains_key(OsStr::new(name)));
     let named = environment_key_eq;
     let local = |key: &OsStr| {
-        let paths = [
-            "HOME",
-            "USERPROFILE",
-            "APPDATA",
-            "LOCALAPPDATA",
-            "XDG_STATE_HOME",
-            "XDG_CONFIG_HOME",
-            "XDG_DATA_HOME",
-            "XDG_RUNTIME_DIR",
-            "HC_SESSION",
-            "HC_SOCKET",
-        ];
         #[allow(unused_mut)]
-        let mut keep = paths.iter().any(|name| named(key, name));
+        let mut keep = SESSION_PATHS.iter().any(|name| named(key, name));
         #[cfg(target_os = "linux")]
         {
             keep |= systemd::SERVICE.iter().any(|name| named(key, name));
@@ -290,9 +476,17 @@ pub(crate) fn restored_environment(
         if named(key, "XPC_FLAGS") {
             return true;
         }
-        [crate::sweep::VAR, crate::sweep::RUNTIME, "HC_LAUNCHD_DIRECT", "HC_LAUNCHD_DETACH", "_HC_RESPONSIBLE_PID"]
-            .iter()
-            .any(|name| named(key, name))
+        [
+            crate::sweep::VAR,
+            crate::sweep::RUNTIME,
+            "HC_LAUNCHD_DIRECT",
+            "HC_LAUNCHD_DETACH",
+            "_HC_RESPONSIBLE_PID",
+            LOGIN_CAPTURE,
+            crate::resume::TOKEN,
+        ]
+        .iter()
+        .any(|name| named(key, name))
     };
     let mut env: std::collections::BTreeMap<_, _> =
         saved.into_iter().filter(|(key, _)| !local(key) && !discarded(key)).collect();
@@ -354,3 +548,44 @@ pub mod signal {
 #[cfg(test)]
 #[path = "environment_tests.rs"]
 mod environment_tests;
+
+/// Unlike private_dir, never reuse an existing directory for a worker.
+pub(crate) fn create_browser_scratch(dir: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().mode(0o700).create(dir)
+    }
+    #[cfg(windows)]
+    std::fs::create_dir(dir)
+}
+
+/// Browser credentials only go to the app's Unix socket, never the core's TCP fallback.
+pub(crate) fn browser_socket(path: &std::path::Path, timeout: std::time::Duration) -> std::io::Result<Stream> {
+    #[cfg(unix)]
+    {
+        let stream = std::os::unix::net::UnixStream::connect(path)?;
+        stream.set_read_timeout(Some(timeout))?;
+        stream.set_write_timeout(Some(timeout))?;
+        Ok(Stream::Unix(stream))
+    }
+    #[cfg(windows)]
+    {
+        let _ = (path, timeout);
+        Err(std::io::Error::other("browser requires a Unix socket"))
+    }
+}
+
+pub(crate) fn append_recording(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.create(true).append(true).open(path)?;
+    if !private_launch_file(&file.metadata()?) {
+        return Err(std::io::Error::other("expected a private recording file"));
+    }
+    Ok(file)
+}

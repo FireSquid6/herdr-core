@@ -1,7 +1,19 @@
 # Machines
 
 Run a program on another machine and come back to it from here.
-The program lives there. Losing your connection does not end it.
+The program lives there. On Linux with systemd, hc tries to enable lingering
+so it survives your last login ending. If the server refuses and logind has a finite stop delay,
+adding still succeeds with a warning and `hc machine ls` shows `! stops at logout`.
+Run the suggested `sudo loginctl enable-linger -- <user>` on that machine once.
+The warning clears automatically when an administrator enables it.
+
+The API reports `keeps_running_after_logout` and `logout_linger_user` in
+`hello`, `server.status` and machine results. False means lingering is off
+and logind has a finite user stop delay. An infinite or unreadable delay
+returns null, as do older cores and other OSes. Checks run in the background
+at startup, after the core's own enable attempt, and about every minute.
+Until the first check finishes, the result is null.
+This reports logout protection, not survival across a reboot.
 
 [Back to the README](../README.md) · [Command reference](commands.md#hc-machine)
 
@@ -61,7 +73,7 @@ It must carry stdin and stdout unchanged and ask no questions:
 
 ```sh
 hc machine add --name box --via 'ssh -i /home/me/.ssh/key -o ProxyJump=bastion user@host'
-hc machine add --name sandbox --temp --via 'fly ssh console -a my-app --pty=false -C'
+hc machine add --name sandbox --hidden --via 'fly ssh console -a my-app --pty=false -C'
 ```
 
 The command runs on your local machine. The shell line runs on the destination and connects to hc there.
@@ -92,7 +104,7 @@ when it stops, its terminals stop with it.
 
 ```sh
 sandbox create --name my-box --timeout 1h
-hc machine add --name my-box --temp --install --via '/path/to/vercel-sandbox.py my-box'
+hc machine add --name my-box --hidden --install --via '/path/to/vercel-sandbox.py my-box'
 hc run --bg --on my-box --cwd /vercel/app npm run build
 ```
 
@@ -137,6 +149,9 @@ Write replaces the whole file and creates parent folders.
 Edit requires the old text exactly once. Add context if it is missing or repeated.
 Repeat old/new pairs for several edits; all succeed or none do.
 `hc put box/build ./report.txt` sends a local file beside that terminal and prints where it landed.
+It travels in small pieces, so typing and other calls to that machine keep going on a slow link,
+and it takes as long as the link needs. A machine with an hc older than this one gets the file in one piece,
+which holds up everything else on its connection and gives up after `machine_timeout`.
 
 ## When something goes wrong
 
@@ -147,5 +162,33 @@ Repeat old/new pairs for several edits; all succeed or none do.
 - With a custom connection, check that it passes bytes unchanged and does not prompt. Do not request a remote PTY.
 - If a socket path is too long, use a shorter session name or socket path. See [state and endpoints](security.md#state-and-endpoints).
 
-Once a machine is added, core retries a lost connection. Reattach after it returns.
+Once a machine is added, core retries a lost connection. If SSH authentication fails,
+it shows `needs_login` and retries after 2 minutes, then 5 minutes, then every 10 minutes.
+Run `hc machine login box` in a terminal to log in and reconnect immediately.
+A successful connection resets these delays. Reattach after it returns.
 To forget the connection here, use `hc machine rm box`. That does not stop its remote terminals.
+
+## Paired browser worker (RPC only)
+
+Set `HERDR_BROWSER_WORKER` to the absolute path of a trusted executable in
+**the desktop core's startup environment**. Leaving it unset disables the
+worker. The core launches it with no arguments and `HERDR_BROWSER_WORKER_MODE=1`.
+Provide any required runtime libraries and display environment at startup;
+autostart filters the caller's environment. The worker must flush one JSON
+object plus LF on stdout per request line read from stdin, reserve stdout for
+replies, and clean up subprocesses on exit or loss of the parent. The core
+discards worker stderr and doesn't log browser requests or replies.
+
+Call `browser.exchange` on the laptop core with `on` (paired network machine
+ID preferred over name), `session` (secret, freshly generated 16 random bytes
+in lowercase hex), and `request` (object, `op` is `open`, `poll` or `close`).
+SSH, missing and local destinations never launch a worker. Only `request` goes
+to the worker. Its reply object is the RPC result. Open once, poll serially,
+then close. Individual laptop RPC connections can change. Losing the paired
+line, 60 seconds idle, an invalid reply or a 15-second worker timeout ends
+the session. Open a new session after reconnecting.
+
+At most eight sessions per desktop. Request JSON is limited to 256 KiB;
+reply JSON to 4 MiB + 256 KiB, excluding LF. Optional `h264` is standard base64,
+at most 4,194,304 **encoded** bytes (3 MiB decoded). Allow room for the JSON-RPC
+envelope when reading replies. The paired frame payload limit is 16 MiB.

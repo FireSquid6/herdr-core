@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 pub mod framed;
+pub mod holder;
 
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Write};
@@ -16,7 +17,30 @@ pub const BIN: &str = env!("CARGO_BIN_EXE_herdr-core");
 /// (GNU and BSD alike; plain od waits for 16 bytes).
 pub const BYTES: &str = "stty raw -echo; while :; do dd bs=1 count=1 2>/dev/null | od -An -tx1; done";
 
-/// An isolated core: its own HC_SESSION and XDG dirs under /var/tmp.
+/// The folder tests put their scratch data in: `HC_TEST_TMPDIR` if set, else
+/// /var/tmp, whose short path keeps socket paths under the macOS limit.
+pub fn test_tmp() -> PathBuf {
+    std::env::var_os("HC_TEST_TMPDIR").map_or_else(|| "/var/tmp".into(), Into::into)
+}
+
+/// Host PATH without any directory under the real user HOME that holds `hc` or `herdr-core`,
+/// so isolated test sessions never discover the host's installed binary.
+fn isolated_path() -> std::ffi::OsString {
+    let real_home = std::env::var_os("HOME").map(PathBuf::from);
+    let kept: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| {
+            std::env::split_paths(&p)
+                .filter(|dir| {
+                    let under_home = real_home.as_ref().is_some_and(|h| dir.starts_with(h));
+                    !(under_home && (dir.join("hc").exists() || dir.join("herdr-core").exists()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    std::env::join_paths(kept).unwrap_or_default()
+}
+
+/// An isolated core: its own HC_SESSION and XDG dirs under [`test_tmp`].
 pub struct Session {
     pub root: PathBuf,
     pub env: Vec<(String, String)>,
@@ -35,11 +59,11 @@ impl Session {
                 std::thread::sleep(Duration::from_secs(limit));
                 eprintln!("test binary still running after {limit} s: cleaning up and aborting");
                 // Abort skips every Drop, so end this binary's sessions here first.
-                let ours = format!("/var/tmp/hc-test-{}-", std::process::id());
+                let ours = test_tmp().join(format!("hc-test-{}-", std::process::id())).display().to_string();
                 for pid in procs_with(&ours) {
                     unsafe { libc::kill(pid, libc::SIGKILL) };
                 }
-                for dir in std::fs::read_dir("/var/tmp").into_iter().flatten().flatten() {
+                for dir in std::fs::read_dir(test_tmp()).into_iter().flatten().flatten() {
                     if dir.path().display().to_string().starts_with(&ours) {
                         let _ = std::fs::remove_dir_all(dir.path());
                     }
@@ -47,8 +71,7 @@ impl Session {
                 std::process::abort();
             });
         });
-        let root =
-            PathBuf::from(format!("/var/tmp/hc-test-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+        let root = test_tmp().join(format!("hc-test-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
         let _ = std::fs::remove_dir_all(&root);
         for dir in ["run", "state", "config"] {
             std::fs::create_dir_all(root.join(dir)).unwrap();
@@ -65,9 +88,12 @@ impl Session {
     pub fn program(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
         let mut cmd = Command::new(program);
         cmd.env_clear()
-            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("PATH", isolated_path())
             .env("HOME", &self.root)
+            // Without it the core falls back to the account's login shell; zsh in an empty HOME waits in its new-user menu.
+            .env("SHELL", "/bin/sh")
             .env("HC_SESSION", "test")
+            .env("HC_TEST_ISOLATED", "1")
             .env("XDG_RUNTIME_DIR", self.root.join("run"))
             .env("XDG_STATE_HOME", self.root.join("state"))
             .env("XDG_CONFIG_HOME", self.root.join("config"))
@@ -160,7 +186,7 @@ impl Drop for Session {
             let test = std::thread::current().name().unwrap_or("?").to_string();
             let note = format!("LEAK in {test}: pid {pid} ({}) still running after server stop\n", cmdline.trim());
             eprint!("{note}");
-            let log = std::fs::OpenOptions::new().create(true).append(true).open("/var/tmp/hc-test-leaks.log");
+            let log = std::fs::OpenOptions::new().create(true).append(true).open(test_tmp().join("hc-test-leaks.log"));
             let _ = log.and_then(|mut f| f.write_all(note.as_bytes()));
             unsafe { libc::kill(pid, libc::SIGKILL) };
             leaks.push(note);
@@ -237,7 +263,7 @@ pub fn fake_ssh(local: &Session, hosts: &[(&str, &Session)]) -> (String, String)
         // `<root>/fakebin` first: a test can give a machine its own `uname`.
         let bin_dir = format!("{r}/fakebin:{}", s.bin.parent().unwrap().display());
         cases.push_str(&format!(
-            "  *{host}*) exec env -i HOME={r} PATH={bin_dir}:/usr/bin:/bin HC_SESSION=test HC_SETTLE_MS=0 \
+            "  *{host}*) exec env -i HOME={r} PATH={bin_dir}:/usr/bin:/bin HC_SESSION=test HC_TEST_ISOLATED=1 HC_SETTLE_MS=0 \
              XDG_RUNTIME_DIR={r}/run XDG_STATE_HOME={r}/state XDG_CONFIG_HOME={r}/config sh -c \"$*\" ;;\n"
         ));
     }
