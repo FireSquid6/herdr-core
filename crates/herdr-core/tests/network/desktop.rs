@@ -1,4 +1,5 @@
 //! Opt-in Linux smoke with a real app worker and pinned ADM, through a scratch paired link.
+mod viewer;
 use super::{HostedRelay, MockCloud, TestRuntime, join_via_stdin, wait_connected};
 use crate::common::{Session, wait_until};
 use iroh::SecretKey;
@@ -47,8 +48,8 @@ fn real_desktop_worker_stream_input_and_resume() {
     let cloud = MockCloud::start(&runtime.handle(), relay.url.clone(), signer);
     let from = Session::new();
     let mut desktop = Session::new();
-    symlink(app, desktop.root.join("app")).unwrap();
-    symlink(adm, desktop.root.join("adm")).unwrap();
+    symlink(&app, desktop.root.join("app")).unwrap();
+    symlink(&adm, desktop.root.join("adm")).unwrap();
     let worker = desktop.root.join("desktop-worker");
     std::fs::write(
         &worker,
@@ -81,4 +82,7 @@ fn real_desktop_worker_stream_input_and_resume() {
     assert_eq!(resumed["height"], 500);
     assert_eq!(workspace.call("poll", "close", Value::Null)["ok"], true);
     workspace.call("close", "disconnect", Value::Null);
+    if std::env::var_os("HERDR_DESKTOP_E2E_VIEW").is_some() {
+        viewer::smoke(&from, &adm, &app);
+    }
 }
