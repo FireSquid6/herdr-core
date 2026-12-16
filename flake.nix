@@ -39,6 +39,8 @@
                 ]
                 old.postPatch
               + pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+                substituteInPlace crates/herdr-core/tests/login_environment.rs \
+                  --replace-fail '/bin/bash' '${pkgs.bash}/bin/bash'
                 substituteInPlace crates/herdr-core/tests/distribution.rs \
                   --replace-fail '/usr/bin/sh' '${pkgs.runtimeShell}' \
                   --replace-fail '.program("unshare")' '.program("${pkgs.util-linux}/bin/unshare")' \
