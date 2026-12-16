@@ -118,6 +118,9 @@ methods! { Ctx<'_>;
     "browser.exchange" => browser::exchange, BrowserParams => BrowserResult,
         "Exchange one JSON object with a paired machine's browser worker. Response may include h264 (base64, at most 4194304 encoded bytes). Never runs locally.",
         errors ["invalid_params", "machine_unknown", "denied", "conflict", "not_found", "unavailable", "needs_update"];
+    "desktop.exchange" => browser::desktop, DesktopParams => DesktopResult,
+        "Exchange a bounded message with an opted-in paired machine's desktop worker. Never runs locally.",
+        errors ["invalid_params", "machine_unknown", "denied", "conflict", "not_found", "unavailable", "needs_update"];
     "terminal.run" => terminal_run, RunParams => RunResult,
         "Start a program in a new terminal; or, when argv[0] names a template, start its command and send its body plus the rest of argv as the first message once the agent is ready. Returns once it runs (and the first message is sent or not).",
         errors ["invalid_params", "name_taken", "spawn_failed", "unavailable", "invalid_template", "not_found", "machine_unknown", "config", "denied"];

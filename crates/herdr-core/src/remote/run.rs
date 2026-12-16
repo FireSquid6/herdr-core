@@ -117,7 +117,7 @@ pub(super) async fn forward_once(core: &Core, m: &Machine, method: &str, mut par
         _ => e,
     })?;
     // Document and browser contents are opaque: address-shaped keys belong to the client.
-    Ok(if method.starts_with("doc.") || method == "browser.exchange" {
+    Ok(if method.starts_with("doc.") || matches!(method, "browser.exchange" | "desktop.exchange") {
         reply
     } else {
         localize(core, &m.name, &[], reply)

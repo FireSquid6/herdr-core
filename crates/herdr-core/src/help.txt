@@ -37,6 +37,7 @@ No terminal
 
 More
   browser <op>                drive an approved browser tab in the running app
+  desktop <op>                open or drive an approved private desktop pane
   templates                   list templates
   events                      follow changes live
   server start|stop|status|restart

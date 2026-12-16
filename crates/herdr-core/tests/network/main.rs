@@ -4,6 +4,7 @@ mod app_plumbing;
 mod cloud;
 #[path = "../common/mod.rs"]
 mod common;
+mod desktop;
 mod self_hosted;
 
 use base64::Engine as _;
