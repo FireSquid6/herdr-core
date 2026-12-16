@@ -490,8 +490,22 @@ fn invited_admin_hosted_relogin_succeeds() {
     assert_eq!(relogin_a["admin"], true);
     assert_eq!(relogin_a["network_id"], login_a["network_id"]);
 
-    wait_connected(&b, "founder");
-    assert_eq!(exec_stdout(&b, "founder", &["echo", "relogin-ok"]).trim(), "relogin-ok");
+    // Reload is asynchronous: the old line can still say connected while it is being replaced.
+    wait_until("founder answers after re-login", || {
+        if machine_state(&b, "founder").as_deref() != Some("connected") {
+            return false;
+        }
+        let probe = b.hc(&["--json", "exec", "--on", "founder", "--", "echo", "relogin-ok"]);
+        if !probe.status.success() {
+            let failure: Value = serde_json::from_slice(&probe.stderr).unwrap();
+            assert_eq!(failure["error"]["kind"], "unavailable", "{failure}");
+            return false;
+        }
+        let reply: Value = serde_json::from_slice(&probe.stdout).unwrap();
+        assert_eq!(reply["code"], 0, "{reply}");
+        assert_eq!(STANDARD.decode(reply["stdout"].as_str().unwrap()).unwrap(), b"relogin-ok\n");
+        true
+    });
 }
 
 #[test]
