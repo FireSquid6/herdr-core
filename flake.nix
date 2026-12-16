@@ -39,6 +39,9 @@
                 ]
                 old.postPatch
               + pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+                # A sandbox build user has no interactive login shell for the fake SSH host.
+                substituteInPlace crates/herdr-core/tests/common/mod.rs \
+                  --replace-fail 'env -i HOME={r} PATH=' 'env -i HOME={r} SHELL=${pkgs.bash}/bin/bash PATH='
                 substituteInPlace crates/herdr-core/tests/login_environment.rs \
                   --replace-fail '/bin/bash' '${pkgs.bash}/bin/bash' \
                   --replace-fail '"sleep ' '"${pkgs.coreutils}/bin/sleep ' \
