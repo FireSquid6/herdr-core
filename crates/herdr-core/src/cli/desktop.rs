@@ -18,10 +18,13 @@ enum Action {
     Open {
         #[arg(long, default_value = "tab", value_parser = ["tab", "right", "down"])]
         place: String,
+        /// Target space ID; defaults to the active space.
         #[arg(long)]
         space: Option<String>,
+        /// Initial width in pixels.
         #[arg(long, requires = "height")]
         width: Option<u16>,
+        /// Initial height in pixels.
         #[arg(long, requires = "width")]
         height: Option<u16>,
     },
@@ -34,6 +37,7 @@ enum Action {
     Attach {
         #[arg(long, default_value = "observe", value_parser = ["observe", "control"])]
         mode: String,
+        /// Name shown in the approval prompt.
         #[arg(long)]
         agent: String,
     },
@@ -41,39 +45,52 @@ enum Action {
     Detach,
     /// Destroy the workspace, including its private files, and close the pane.
     Close {
+        /// Confirm deletion of all private session files.
         #[arg(long)]
         confirm: bool,
     },
     /// Launch an app with literal arguments (not a shell command); returns its launch PID.
     Exec {
+        /// Absolute working directory on the desktop host.
         #[arg(long)]
         cwd: Option<PathBuf>,
+        /// Executable followed by its arguments.
         #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
         argv: Vec<String>,
     },
     /// Capture a workspace (or window) as a PNG; output defaults to JSON with PNG data.
     Screenshot {
+        /// Save the PNG to this local path.
         #[arg(short, long)]
         output: Option<PathBuf>,
+        /// Capture only this window ID.
         #[arg(long)]
         window: Option<u64>,
     },
     /// Resize the workspace display (pixels).
-    Resize { width: u16, height: u16 },
+    Resize {
+        /// Display width in pixels.
+        width: u16,
+        /// Display height in pixels.
+        height: u16,
+    },
     /// Input: move, click, drag, button, scroll, key, keyState, type, release.
     Input {
+        /// Input operation, e.g. click.
         action: String,
         #[arg(default_value = "{}")]
         params: String,
     },
     /// Read/write/clear the workspace's private text clipboard.
     Clipboard {
+        /// One of read, write or clear.
         action: String,
         #[arg(default_value = "{}")]
         params: String,
     },
     /// Window management: list, focus, maximize, minimize, fullscreen, close, move, resize, wait.
     Window {
+        /// Window operation, e.g. list or focus.
         action: String,
         #[arg(default_value = "{}")]
         params: String,
@@ -85,6 +102,7 @@ enum Action {
     },
     /// Act on an accessibility element: inspect, click, fill.
     Ax {
+        /// One of inspect, click or fill.
         action: String,
         #[arg(default_value = "{}")]
         params: String,

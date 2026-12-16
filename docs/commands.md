@@ -47,6 +47,7 @@ No terminal
 
 More
   browser <op>                drive an approved browser tab in the running app
+  desktop <op>                open or drive an approved private desktop pane
   templates                   list templates
   events                      follow changes live
   server start|stop|status|restart
@@ -174,6 +175,254 @@ Options:
       --json               JSON output even in a terminal
       --session <SESSION>  The hc session to reach, like HC_SESSION (one command that reads the same in sh, cmd and PowerShell)
   -h, --help               Print help
+```
+
+## hc desktop
+
+```text
+Work with a private desktop pane in a running Herdr app (never starts core)
+
+Usage: hc desktop [OPTIONS] <COMMAND>
+
+Commands:
+  open        Create a private desktop in the selected space, and return its creator grant
+  list        List desktop panes without revealing grants or runtime addresses
+  info        Read session status and capabilities (observe grant)
+  attach      Request a grant from the person using the app
+  detach      Revoke this grant and release its held input
+  close       Destroy the workspace, including its private files, and close the pane
+  exec        Launch an app with literal arguments (not a shell command); returns its launch PID
+  screenshot  Capture a workspace (or window) as a PNG; output defaults to JSON with PNG data
+  resize      Resize the workspace display (pixels)
+  input       Input: move, click, drag, button, scroll, key, keyState, type, release
+  clipboard   Read/write/clear the workspace's private text clipboard
+  window      Window management: list, focus, maximize, minimize, fullscreen, close, move, resize, wait
+  snapshot    Snapshot the workspace accessibility tree
+  ax          Act on an accessibility element: inspect, click, fill
+  help        Print this message or the help of the given subcommand(s)
+
+Options:
+      --json         JSON output even in a terminal
+      --pane <PANE>  Pane ID (defaults to HERDR_DESKTOP when not specified)
+  -h, --help         Print help
+```
+
+## hc desktop attach
+
+```text
+Request a grant from the person using the app
+
+Usage: hc desktop attach [OPTIONS] --agent <AGENT>
+
+Options:
+      --json           JSON output even in a terminal
+      --mode <MODE>    [default: observe] [possible values: observe, control]
+      --pane <PANE>    Pane ID (defaults to HERDR_DESKTOP when not specified)
+      --agent <AGENT>  Name shown in the approval prompt
+  -h, --help           Print help
+```
+
+## hc desktop ax
+
+```text
+Act on an accessibility element: inspect, click, fill
+
+Usage: hc desktop ax [OPTIONS] <ACTION> [PARAMS]
+
+Arguments:
+  <ACTION>  One of inspect, click or fill
+  [PARAMS]  [default: {}]
+
+Options:
+      --json         JSON output even in a terminal
+      --pane <PANE>  Pane ID (defaults to HERDR_DESKTOP when not specified)
+  -h, --help         Print help
+```
+
+## hc desktop clipboard
+
+```text
+Read/write/clear the workspace's private text clipboard
+
+Usage: hc desktop clipboard [OPTIONS] <ACTION> [PARAMS]
+
+Arguments:
+  <ACTION>  One of read, write or clear
+  [PARAMS]  [default: {}]
+
+Options:
+      --json         JSON output even in a terminal
+      --pane <PANE>  Pane ID (defaults to HERDR_DESKTOP when not specified)
+  -h, --help         Print help
+```
+
+## hc desktop close
+
+```text
+Destroy the workspace, including its private files, and close the pane
+
+Usage: hc desktop close [OPTIONS]
+
+Options:
+      --confirm      Confirm deletion of all private session files
+      --json         JSON output even in a terminal
+      --pane <PANE>  Pane ID (defaults to HERDR_DESKTOP when not specified)
+  -h, --help         Print help
+```
+
+## hc desktop detach
+
+```text
+Revoke this grant and release its held input
+
+Usage: hc desktop detach [OPTIONS]
+
+Options:
+      --json         JSON output even in a terminal
+      --pane <PANE>  Pane ID (defaults to HERDR_DESKTOP when not specified)
+  -h, --help         Print help
+```
+
+## hc desktop exec
+
+```text
+Launch an app with literal arguments (not a shell command); returns its launch PID
+
+Usage: hc desktop exec [OPTIONS] <ARGV>...
+
+Arguments:
+  <ARGV>...  Executable followed by its arguments
+
+Options:
+      --cwd <CWD>    Absolute working directory on the desktop host
+      --json         JSON output even in a terminal
+      --pane <PANE>  Pane ID (defaults to HERDR_DESKTOP when not specified)
+  -h, --help         Print help
+```
+
+## hc desktop info
+
+```text
+Read session status and capabilities (observe grant)
+
+Usage: hc desktop info [OPTIONS]
+
+Options:
+      --json         JSON output even in a terminal
+      --pane <PANE>  Pane ID (defaults to HERDR_DESKTOP when not specified)
+  -h, --help         Print help
+```
+
+## hc desktop input
+
+```text
+Input: move, click, drag, button, scroll, key, keyState, type, release
+
+Usage: hc desktop input [OPTIONS] <ACTION> [PARAMS]
+
+Arguments:
+  <ACTION>  Input operation, e.g. click
+  [PARAMS]  [default: {}]
+
+Options:
+      --json         JSON output even in a terminal
+      --pane <PANE>  Pane ID (defaults to HERDR_DESKTOP when not specified)
+  -h, --help         Print help
+```
+
+## hc desktop list
+
+```text
+List desktop panes without revealing grants or runtime addresses
+
+Usage: hc desktop list [OPTIONS]
+
+Options:
+      --json         JSON output even in a terminal
+      --pane <PANE>  Pane ID (defaults to HERDR_DESKTOP when not specified)
+  -h, --help         Print help
+```
+
+## hc desktop open
+
+```text
+Create a private desktop in the selected space, and return its creator grant
+
+Usage: hc desktop open [OPTIONS]
+
+Options:
+      --json             JSON output even in a terminal
+      --pane <PANE>      Pane ID (defaults to HERDR_DESKTOP when not specified)
+      --place <PLACE>    [default: tab] [possible values: tab, right, down]
+      --space <SPACE>    Target space ID; defaults to the active space
+      --width <WIDTH>    Initial width in pixels
+      --height <HEIGHT>  Initial height in pixels
+  -h, --help             Print help
+```
+
+## hc desktop resize
+
+```text
+Resize the workspace display (pixels)
+
+Usage: hc desktop resize [OPTIONS] <WIDTH> <HEIGHT>
+
+Arguments:
+  <WIDTH>   Display width in pixels
+  <HEIGHT>  Display height in pixels
+
+Options:
+      --json         JSON output even in a terminal
+      --pane <PANE>  Pane ID (defaults to HERDR_DESKTOP when not specified)
+  -h, --help         Print help
+```
+
+## hc desktop screenshot
+
+```text
+Capture a workspace (or window) as a PNG; output defaults to JSON with PNG data
+
+Usage: hc desktop screenshot [OPTIONS]
+
+Options:
+      --json             JSON output even in a terminal
+  -o, --output <OUTPUT>  Save the PNG to this local path
+      --pane <PANE>      Pane ID (defaults to HERDR_DESKTOP when not specified)
+      --window <WINDOW>  Capture only this window ID
+  -h, --help             Print help
+```
+
+## hc desktop snapshot
+
+```text
+Snapshot the workspace accessibility tree
+
+Usage: hc desktop snapshot [OPTIONS] [PARAMS]
+
+Arguments:
+  [PARAMS]  [default: {}]
+
+Options:
+      --json         JSON output even in a terminal
+      --pane <PANE>  Pane ID (defaults to HERDR_DESKTOP when not specified)
+  -h, --help         Print help
+```
+
+## hc desktop window
+
+```text
+Window management: list, focus, maximize, minimize, fullscreen, close, move, resize, wait
+
+Usage: hc desktop window [OPTIONS] <ACTION> [PARAMS]
+
+Arguments:
+  <ACTION>  Window operation, e.g. list or focus
+  [PARAMS]  [default: {}]
+
+Options:
+      --json         JSON output even in a terminal
+      --pane <PANE>  Pane ID (defaults to HERDR_DESKTOP when not specified)
+  -h, --help         Print help
 ```
 
 ## hc events
