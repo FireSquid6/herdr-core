@@ -225,13 +225,26 @@ while IFS= read -r line; do printf '{"desktop_pid":%s,"echo":%s}\n' "$$" "$line"
     wait_until("laptop connected", || laptop.json(&["network", "status"])["sync_state"] == "connected");
     let invite = laptop.json(&["invite", "--no-admin"]);
     join_via_stdin(&desktop, invite["token"].as_str().unwrap(), "desktop");
-    desktop.json(&["server", "status"]);
-    wait_connected(&laptop, "desktop");
+    let id = desktop.json(&["server", "status"])["core"]["id"].clone();
+    crate::common::wait_until("paired browser destination connected", || {
+        laptop.json(&["machine", "ls"])["machines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|machine| machine["id"] == id && machine["state"] == "connected")
+    });
     let session = super::random_hex::<16>();
     let exchange = |op: &str| {
-        laptop.connect().call(1, "browser.exchange", json!({"on":"desktop", "session":session, "request":{"op":op}}))
+        laptop.connect().call(1, "browser.exchange", json!({"on":id, "session":session, "request":{"op":op}}))
     };
-    let id = desktop.json(&["server", "status"])["core"]["id"].clone();
+    let wrong_transport = laptop.connect().call(
+        1,
+        "browser.exchange",
+        json!({
+            "on":id, "transport":"ssh", "session":session, "request":{"op":"open"}
+        }),
+    );
+    assert_eq!(wrong_transport["error"]["data"]["kind"], "machine_unknown");
     let desktop_exchange = |from: &Session, destination: &Value, op: &str| {
         from.connect().call(1, "desktop.exchange", json!({"on":destination, "session":session, "request":{"op":op}}))
     };

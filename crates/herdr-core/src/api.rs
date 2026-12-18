@@ -25,6 +25,7 @@ pub const FEATURES: &[&str] = &[
     "size_control",
     "restart_environment",
     "put_chunks",
+    "browser_ssh_routing_v1",
     crate::network::FEATURE,
 ];
 
@@ -116,7 +117,7 @@ methods! { Ctx<'_>;
         "Update the self-hosted relay endpoint for this network.",
         errors ["denied", "invalid_params", "unavailable", "internal"];
     "browser.exchange" => browser::exchange, BrowserParams => BrowserResult,
-        "Exchange one JSON object with a paired machine's browser worker. Response may include h264 (base64, at most 4194304 encoded bytes). Never runs locally.",
+        "Exchange one JSON object with a paired or explicitly selected SSH machine's browser worker. Response may include h264 (base64, at most 4194304 encoded bytes). Never runs locally.",
         errors ["invalid_params", "machine_unknown", "denied", "conflict", "not_found", "unavailable", "needs_update"];
     "desktop.exchange" => browser::desktop, DesktopParams => DesktopResult,
         "Exchange a bounded message with an opted-in paired machine's desktop worker. Never runs locally.",

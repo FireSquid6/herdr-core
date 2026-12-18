@@ -22,6 +22,132 @@ fn with_rohan_env(env: &[(&str, &str)]) -> (Session, Session) {
     (rohan, s)
 }
 
+#[test]
+fn ssh_browser_requires_opt_in_and_keeps_payload_on_the_registered_route() {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::fs::PermissionsExt;
+    let mut enabled = Session::new();
+    let mut disabled = Session::new();
+    let mut laptop = Session::new();
+    let mut other = Session::new();
+    for host in [&mut enabled, &mut disabled, &mut laptop] {
+        let worker = host.root.join("browser-worker");
+        std::fs::write(
+            &worker,
+            r#"#!/bin/sh
+[ "$HERDR_BROWSER_WORKER_MODE" = 1 ] || exit 1
+while IFS= read -r line; do
+  case "$line" in
+    *exit-worker*) exit 1 ;;
+    *frame*) cat "$HOME/frame"; continue ;;
+    *hold-child*) (exec 3<> "$HOME/hold" 4> "$HOME/lifetime"; echo alive >&4; IFS= read -r wait <&3) & ;;
+  esac
+  printf '{"pid":%s,"terminal":"t1","echo":%s}\n' "$$" "$line"
+done
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o700)).unwrap();
+        host.env.push(("HERDR_BROWSER_WORKER".into(), worker.display().to_string()));
+    }
+    enabled.env.push(("HERDR_BROWSER_SSH".into(), "1".into()));
+    let enabled_id = enabled.json(&["server", "status"])["core"]["id"].clone();
+    disabled.json(&["server", "status"]);
+    laptop.env.push(fake_ssh(&laptop, &[("enabled", &enabled), ("disabled", &disabled)]));
+    for name in ["enabled", "disabled"] {
+        laptop.json(&["machine", "add", name]);
+    }
+    let session = "a".repeat(32);
+    let request = |on: &Value, req: Value| json!({"on":on,"transport":"ssh","session":session,"request":req});
+    let open = json!({"op":"open","url":"http://localhost:8123/"});
+    let poll = json!({"op":"poll"});
+    let exchange = |client: &Session, on: &Value, req| client.connect().call(1, "browser.exchange", request(on, req));
+    let kind = |reply: Value| reply["error"]["data"]["kind"].clone();
+    assert_eq!(kind(exchange(&enabled, &enabled_id, open.clone())), "machine_unknown");
+    assert_eq!(kind(exchange(&laptop, &json!("disabled"), open.clone())), "denied");
+    assert_eq!(
+        kind(laptop.connect().call(1, "desktop.exchange", json!({"on":enabled_id,"session":session,"request":open}))),
+        "machine_unknown"
+    );
+    assert_eq!(
+        kind(laptop.connect().call(1, "browser.exchange", json!({"on":enabled_id,"session":session,"request":open}))),
+        "machine_unknown"
+    );
+    assert_eq!(
+        kind(exchange(&laptop, &enabled_id, json!({"op":"open","data":"x".repeat(256 << 10)}))),
+        "invalid_params"
+    );
+    let opened = exchange(&laptop, &enabled_id, open.clone());
+    let pid = opened["result"]["pid"].as_i64().expect(&opened.to_string());
+    assert_eq!(opened["result"]["echo"], open);
+    assert_eq!(opened["result"]["terminal"], "t1");
+    assert_eq!(exchange(&laptop, &enabled_id, poll.clone())["result"]["pid"], pid);
+    other.env.push(fake_ssh(&other, &[("enabled", &enabled)]));
+    other.json(&["machine", "add", "enabled"]);
+    assert_eq!(kind(exchange(&other, &enabled_id, poll.clone())), "not_found");
+    assert_eq!(kind(exchange(&other, &enabled_id, json!({"op":"close"}))), "not_found");
+    let other_pid = exchange(&other, &enabled_id, open.clone())["result"]["pid"].as_i64().unwrap();
+    assert_ne!(other_pid, pid);
+    assert_eq!(exchange(&other, &enabled_id, json!({"op":"close"}))["result"]["echo"]["op"], "close");
+    other.json(&["machine", "rm", "enabled"]);
+    assert_eq!(kind(exchange(&laptop, &enabled_id, open.clone())), "conflict");
+    for (size, valid) in [(4 << 20, true), ((4 << 20) + 4, false)] {
+        std::fs::write(enabled.root.join("frame"), format!("{{\"h264\":\"{}\"}}\n", "A".repeat(size))).unwrap();
+        let reply = exchange(&laptop, &enabled_id, json!({"op":"poll","frame":true}));
+        if valid {
+            assert_eq!(reply["result"]["h264"].as_str().unwrap().len(), size);
+        } else {
+            assert_eq!(kind(reply), "unavailable");
+        }
+    }
+    assert_eq!(kind(exchange(&laptop, &enabled_id, poll.clone())), "not_found");
+    assert!(exchange(&laptop, &enabled_id, open.clone())["result"]["pid"].is_number());
+    assert_eq!(kind(exchange(&laptop, &enabled_id, json!({"op":"poll","exit-worker":true}))), "unavailable");
+    assert_eq!(kind(exchange(&laptop, &enabled_id, poll)), "not_found");
+    assert!(
+        enabled
+            .program("mkfifo")
+            .args([enabled.root.join("hold"), enabled.root.join("lifetime")])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut open = open;
+    open["hold-child"] = true.into();
+    let pid = exchange(&laptop, &enabled_id, open)["result"]["pid"].as_i64().unwrap();
+    let mut lifetime = BufReader::new(std::fs::File::open(enabled.root.join("lifetime")).unwrap());
+    let mut signal = String::new();
+    lifetime.read_line(&mut signal).unwrap();
+    assert_eq!(signal, "alive\n");
+    laptop.json(&["machine", "rm", "enabled"]);
+    assert_eq!(lifetime.read_line(&mut signal).unwrap(), 0, "worker descendant kept its pipe open");
+    wait_until("SSH line loss stops worker", || !pid_alive(pid));
+    laptop.json(&["machine", "add", "enabled"]);
+    assert_eq!(kind(exchange(&laptop, &enabled_id, json!({"op":"poll"}))), "not_found");
+    for name in ["enabled", "disabled"] {
+        laptop.json(&["machine", "rm", name]);
+    }
+}
+
+#[test]
+fn ssh_browser_does_not_send_worker_requests_to_an_old_bridge() {
+    let remote = Session::new();
+    remote.json(&["server", "status"]);
+    let mut local = Session::new();
+    let (plain_bridge, _) = recording_ssh(&local, &remote);
+    local.env.push(("HC_SSH".into(), plain_bridge));
+    local.json(&["machine", "add", "legacy"]);
+    let reply = local.connect().call(
+        1,
+        "browser.exchange",
+        json!({
+            "on":"legacy", "transport":"ssh", "session":"a".repeat(32), "request":{"op":"open"}
+        }),
+    );
+    local.json(&["machine", "rm", "legacy"]);
+    assert_eq!(reply["error"]["data"]["kind"], "needs_update");
+}
+
 /// A direct connection process whose PID lets a test cut the transport itself.
 fn recording_ssh(local: &Session, remote: &Session) -> (String, std::path::PathBuf) {
     let ssh = local.root.join("record-ssh");

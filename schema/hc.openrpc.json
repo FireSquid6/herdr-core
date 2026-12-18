@@ -34,6 +34,12 @@
         ],
         "type": "object"
       },
+      "BrowserTransport": {
+        "enum": [
+          "ssh"
+        ],
+        "type": "string"
+      },
       "Children": {
         "enum": [
           "any",
@@ -2719,7 +2725,7 @@
       }
     },
     {
-      "description": "Exchange one JSON object with a paired machine's browser worker. Response may include h264 (base64, at most 4194304 encoded bytes). Never runs locally.",
+      "description": "Exchange one JSON object with a paired or explicitly selected SSH machine's browser worker. Response may include h264 (base64, at most 4194304 encoded bytes). Never runs locally.",
       "errors": [
         {
           "code": -32602,
@@ -2775,11 +2781,11 @@
       "paramStructure": "by-name",
       "params": [
         {
-          "description": "Paired network machine name or id (required).",
+          "description": "Registered destination name or id (required).",
           "name": "on",
           "required": true,
           "schema": {
-            "description": "Paired network machine name or id (required).",
+            "description": "Registered destination name or id (required).",
             "type": "string"
           }
         },
@@ -2801,6 +2807,22 @@
             "description": "Secret capability: 16 fresh random bytes as 32 lowercase hex digits.",
             "pattern": "^[0-9a-f]{32}$",
             "type": "string"
+          }
+        },
+        {
+          "description": "Explicit SSH routing. Omit for paired Herdr Network destinations.",
+          "name": "transport",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrowserTransport"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Explicit SSH routing. Omit for paired Herdr Network destinations."
           }
         }
       ],

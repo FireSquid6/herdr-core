@@ -94,6 +94,16 @@ pub(super) async fn forward_once(core: &Core, m: &Machine, method: &str, mut par
     }
     let deadline = if method == "terminal.send" { Duration::MAX } else { deadline_for(core, method, &params) };
     let line = line(core, m).await?;
+    if method == "browser.exchange"
+        && params["transport"] == "ssh"
+        && !line.features.iter().any(|f| f == crate::api::browser::SSH_FEATURE)
+    {
+        return Err(RpcError::new(
+            "needs_update",
+            format!("{}'s SSH bridge or core does not support browser workers", m.name),
+            "use a matching browser-enabled fork build for the destination SSH bridge and running core",
+        ));
+    }
     // An older core would read no program as "nothing to run".
     let own_shell = params["argv"].as_array().is_none_or(Vec::is_empty) || params.get("line").is_some();
     if method == "terminal.run" && own_shell && !line.features.iter().any(|f| f == "shell") {

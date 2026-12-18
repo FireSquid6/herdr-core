@@ -109,9 +109,10 @@ hc exec --on vps git status             # short command, exact output
 hc file edit --on vps /srv/app/x.rs --old 'a' --new 'b'
 ```
 
-The app-only `browser.exchange` RPC requires a paired network destination and
-a configured desktop worker. Keep session capabilities private; see
-`docs/machines.md` for the worker protocol and limits.
+The app-only `browser.exchange` RPC requires a paired network destination or
+an explicitly selected, registered SSH machine with `HERDR_BROWSER_SSH=1` on
+its running core. Both need a configured Browser worker. Keep session
+capabilities private; see `docs/machines.md` for the protocol and limits.
 
 ## Use a browser tab with human approval
 

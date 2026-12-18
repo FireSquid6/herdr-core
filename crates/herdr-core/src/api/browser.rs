@@ -1,4 +1,4 @@
-//! One bounded JSON-lines worker per browser capability, owned by the paired line.
+//! One bounded JSON-lines worker per remote browser capability.
 
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -9,6 +9,10 @@ use tokio::process::{ChildStdin, ChildStdout, Command};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::timeout;
 
+pub(crate) const SSH_FEATURE: &str = "browser_ssh_worker_v1";
+pub(crate) const SSH_BRIDGE_ENV: &str = "HC_SSH_BROWSER_BRIDGE";
+pub(crate) const SSH_OPT_IN: &str = "HERDR_BROWSER_SSH";
+
 const MAX_SESSIONS: usize = 8;
 const MAX_REQUEST: usize = 256 << 10;
 const MAX_H264: usize = 4 << 20;
@@ -18,6 +22,17 @@ const DESKTOP_IDLE: Duration = Duration::from_secs(5);
 const EXCHANGE: Duration = Duration::from_secs(15);
 
 type Reply = Result<BrowserResult, RpcError>;
+
+pub(crate) struct SshLine {
+    owner: String,
+    closed: tokio::sync::watch::Receiver<()>,
+}
+
+impl SshLine {
+    pub(crate) fn new(closed: tokio::sync::watch::Receiver<()>) -> Self {
+        Self { owner: format!("ssh:{}", crate::platform::random_hex()), closed }
+    }
+}
 
 struct Request {
     line: Vec<u8>,
@@ -55,7 +70,7 @@ impl Worker {
         RpcError::new(
             "unavailable",
             format!("{} worker unavailable or invalid reply", self.method()),
-            "check the paired machine runtime",
+            "check the destination machine runtime",
         )
     }
 }
@@ -67,7 +82,10 @@ async fn forward(worker: Worker, call: Ctx<'_>, mut p: BrowserParams) -> Reply {
             .iter()
             .find(|m| m.id == p.on)
             .or_else(|| st.machines.iter().find(|m| m.name == p.on))
-            .filter(|m| m.is_network())
+            .filter(|m| match p.transport {
+                Some(BrowserTransport::Ssh) => worker == Worker::Browser && !m.is_network() && !m.via,
+                None => m.is_network(),
+            })
             .cloned()
             .ok_or_else(|| crate::machines::unknown(&st.machines, &p.on))?
     };
@@ -84,7 +102,8 @@ pub(super) async fn exchange(call: Ctx<'_>, p: BrowserParams) -> Reply {
 }
 
 pub(super) async fn desktop(call: Ctx<'_>, p: DesktopParams) -> Reply {
-    route(Worker::Desktop, call, BrowserParams { on: p.on, session: p.session, request: p.request }).await
+    route(Worker::Desktop, call, BrowserParams { on: p.on, transport: None, session: p.session, request: p.request })
+        .await
 }
 
 async fn route(worker: Worker, call: Ctx<'_>, p: BrowserParams) -> Reply {
@@ -99,16 +118,47 @@ async fn route(worker: Worker, call: Ctx<'_>, p: BrowserParams) -> Reply {
     if line.len() > MAX_REQUEST {
         return Err(RpcError::invalid_params("browser request exceeds 256 KiB"));
     }
-    if !from_afar(call) {
+    let ssh_line = call.conn.and_then(|conn| conn.ssh_browser.as_ref());
+    if ssh_line.is_none() && !from_afar(call) {
         return forward(worker, call, p).await;
     }
-    let peer = call.peer.filter(|peer| peer.trusted() && !peer.restricted());
-    let Some(peer) = peer.filter(|_| p.on == call.info.id) else {
-        return Err(RpcError::new("denied", "worker requires a paired destination", ""));
+    let ssh = p.transport == Some(BrowserTransport::Ssh);
+    let paired = call.peer.filter(|peer| !ssh && p.on == call.info.id && peer.trusted() && !peer.restricted());
+    let ssh_line = ssh_line
+        .filter(|line| ssh && worker == Worker::Browser && p.on == call.info.id && line.closed.has_changed().is_ok());
+    let owner = match (paired, ssh_line) {
+        (Some(peer), None) => peer.grant_key(),
+        (None, Some(line)) => {
+            if std::env::var(SSH_OPT_IN).as_deref() != Ok("1") {
+                return Err(RpcError::new(
+                    "denied",
+                    "SSH browser workers are disabled on this machine",
+                    "start the destination core with HERDR_BROWSER_SSH=1 and a configured browser worker",
+                ));
+            }
+            if !std::env::var_os(worker.executable()).is_some_and(|path| std::path::Path::new(&path).is_absolute()) {
+                return Err(RpcError::new(
+                    "unavailable",
+                    "SSH browser worker is not configured",
+                    "check HERDR_BROWSER_WORKER on the destination core",
+                ));
+            }
+            line.owner.clone()
+        }
+        _ => {
+            return Err(RpcError::new(
+                "denied",
+                "worker requires an authenticated destination on the selected transport",
+                "",
+            ));
+        }
     };
-    let owner = peer.grant_key();
     let namespace = format!("{}:{owner}", call.info.id);
-    let key = format!("{}:{}", worker.method(), p.session);
+    let key = if ssh {
+        format!("{}:{owner}:{}", worker.method(), p.session)
+    } else {
+        format!("{}:{}", worker.method(), p.session)
+    };
     let (reply, response) = oneshot::channel();
     line.push(b'\n');
     {
@@ -121,16 +171,26 @@ async fn route(worker: Worker, call: Ctx<'_>, p: BrowserParams) -> Reply {
                 return Err(RpcError::new("unavailable", "browser session limit reached", "close a session"));
             }
             let (requests, rx) = mpsc::channel(1);
-            let closed = peer.closed();
+            let paired_closed = paired.map(crate::network::Peer::closed);
+            let ssh_closed = ssh_line.map(|line| line.closed.clone());
             let core = call.core.clone();
             let entry = key.clone();
             tokio::spawn(async move {
                 let last = tokio::select! {
                     biased;
-                    () = closed => None,
-                    last = run(worker, &namespace, &p.session, rx) => last,
+                    () = async move {
+                        if let Some(mut closed) = ssh_closed {
+                            let _ = closed.changed().await;
+                        } else if let Some(closed) = paired_closed {
+                            closed.await;
+                        }
+                    } => None,
+                    last = run(worker, &namespace, &p.session, ssh, rx) => last,
                 };
                 core.lock().browsers.remove(&entry);
+                if ssh && last.as_ref().is_none_or(|(_, result)| result.is_err()) {
+                    eprintln!("core: SSH browser worker lease ended (link closed, expired, or worker failed)");
+                }
                 if let Some((reply, result)) = last {
                     let _ = reply.send(result);
                 }
@@ -164,10 +224,20 @@ impl Drop for Scratch {
     }
 }
 
+// A disconnected CEF worker must not leave renderer, zygote or encoder children running.
+struct WorkerGroup(crate::platform::ExecGroup);
+
+impl Drop for WorkerGroup {
+    fn drop(&mut self) {
+        self.0.kill();
+    }
+}
+
 async fn run(
     worker: Worker,
     namespace: &str,
     session: &str,
+    ssh: bool,
     mut requests: mpsc::Receiver<Request>,
 ) -> Option<(oneshot::Sender<Reply>, Reply)> {
     let path = std::path::PathBuf::from(std::env::var_os(worker.executable())?);
@@ -190,17 +260,30 @@ async fn run(
                 .env("HERDR_DESKTOP_SESSION", session);
         }
     }
+    if ssh {
+        crate::platform::exec_group(&mut command);
+    }
     let mut child =
         command.kill_on_drop(true).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let _group = if ssh { Some(WorkerGroup(crate::platform::ExecGroup::new(&child).ok()?)) } else { None };
     let mut input = child.stdin.take()?;
     let mut output = BufReader::new(child.stdout.take()?);
+    let exited = async {
+        if ssh {
+            // Keep the group ID ours until the guard has killed the descendants.
+            crate::platform::exited(&mut child).await;
+        } else {
+            let _ = child.wait().await;
+        }
+    };
+    tokio::pin!(exited);
     // Ending a desktop lease drops the control connection and its held inputs,
     // not the owned desktop. A crashed viewer can leave its core connection online.
     let idle = if worker == Worker::Desktop { DESKTOP_IDLE } else { BROWSER_IDLE };
     loop {
         let Request { line, close, mut reply } = tokio::select! {
             request = timeout(idle, requests.recv()) => request.ok()??,
-            _ = child.wait() => return None,
+            () = &mut exited => return None,
         };
         let exchange = transact(&mut input, &mut output, &line);
         let result = tokio::select! {

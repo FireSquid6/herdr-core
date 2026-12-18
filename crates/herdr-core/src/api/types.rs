@@ -23,13 +23,22 @@ pub struct Empty {}
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BrowserParams {
-    /// Paired network machine name or id (required).
+    /// Registered destination name or id (required).
     pub on: String,
+    /// Explicit SSH routing. Omit for paired Herdr Network destinations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transport: Option<BrowserTransport>,
     /// Secret capability: 16 fresh random bytes as 32 lowercase hex digits.
     #[schemars(regex(pattern = r"^[0-9a-f]{32}$"))]
     pub session: String,
     /// Worker JSON object, at most 256 KiB. op: open, poll or close.
     pub request: serde_json::Map<String, serde_json::Value>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BrowserTransport {
+    Ssh,
 }
 
 pub type BrowserResult = serde_json::Map<String, serde_json::Value>;

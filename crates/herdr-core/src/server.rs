@@ -206,7 +206,7 @@ async fn connection(core: Arc<Core>, read: platform::AsyncRead, mut write: Write
     let mut line = String::new();
     let plain = std::sync::Mutex::new(None);
     let mut ahead = Vec::new(); // what came while an exec ran
-    loop {
+    let (hello, ssh_browser) = loop {
         line.clear();
         match ahead.iter().position(|b| *b == b'\n') {
             Some(at) => line = String::from_utf8_lossy(&ahead.drain(..=at).collect::<Vec<u8>>()).into_owned(),
@@ -223,12 +223,14 @@ async fn connection(core: Arc<Core>, read: platform::AsyncRead, mut write: Write
         let handling = handle(&core, None, None, Some(&plain), line.as_bytes());
         // An exec ends when its caller goes away.
         let request = serde_json::from_str::<Value>(&line).unwrap_or_default();
-        let handled = match request["method"].as_str() {
+        let mut handled = match request["method"].as_str() {
             Some("machine.exec") => tokio::select! {
                 handled = handling => handled,
                 () = closed(&mut read, &mut ahead) => return Ok(()),
             },
-            Some("terminal.put" | "terminal.wait" | "network.login.start" | "network.login.wait") => tokio::select! {
+            Some(
+                "terminal.put" | "terminal.wait" | "network.login.start" | "network.login.wait" | "browser.exchange",
+            ) => tokio::select! {
                 biased;
                 () = disconnected(&mut read, &mut ahead) => return Ok(()),
                 handled = handling => handled,
@@ -250,6 +252,12 @@ async fn connection(core: Arc<Core>, read: platform::AsyncRead, mut write: Write
                 None => handling.await,
             },
         };
+        // Only this account's local socket can accept the bridge stamp. Network hello never uses it.
+        let ssh_browser =
+            handled.framed && request[api::browser::SSH_FEATURE] == true && request["params"]["core"]["id"].is_string();
+        if ssh_browser && let Some(reply) = handled.reply.as_mut() {
+            reply["result"]["features"].as_array_mut().expect("hello features").push(api::browser::SSH_FEATURE.into());
+        }
         let wrote = match &handled.reply {
             Some(reply) => write.write_all(format!("{reply}\n").as_bytes()).await,
             None => Ok(()),
@@ -263,12 +271,10 @@ async fn connection(core: Arc<Core>, read: platform::AsyncRead, mut write: Write
             return plain_events(&core, sub, read, write).await;
         }
         if handled.framed {
-            break;
+            break (request["params"].clone(), ssh_browser);
         }
-    }
-    // Another core dialing in says who it is in its hello.
-    let hello: Value = serde_json::from_str(&line).unwrap_or_default();
-    framed_connection(core, None, hello["params"].clone(), read, write).await
+    };
+    framed_connection(core, None, ssh_browser, hello, read, write).await
 }
 
 pub(crate) async fn serve_network_peer(
@@ -333,17 +339,26 @@ pub(crate) async fn serve_network_peer(
     if let Some(identity) = verified_identity {
         params["core"] = serde_json::to_value(identity)?;
     }
-    framed_connection(core, Some(peer), params, read, tx).await
+    framed_connection(core, Some(peer), false, params, read, tx).await
 }
 
 async fn framed_connection(
     core: Arc<Core>,
     network: Option<&crate::network::Peer>,
+    ssh_browser: bool,
     hello: Value,
     mut read: impl tokio::io::AsyncRead + Unpin,
     write: impl tokio::io::AsyncWrite + Send + Unpin + 'static,
 ) -> io::Result<()> {
-    let conn = Arc::new(if network.is_some() { Conn::for_network() } else { Conn::default() });
+    let (conn, ssh_lease) = if network.is_some() {
+        (Conn::for_network(), None)
+    } else if ssh_browser {
+        let (lease, closed) = tokio::sync::watch::channel(());
+        (Conn::for_ssh_browser(closed), Some(lease))
+    } else {
+        (Conn::default(), None)
+    };
+    let conn = Arc::new(conn);
     let register = || crate::remote::peer_joined(&core, &conn, &hello);
     if !network.map_or_else(register, |peer| peer.while_trusted(register).unwrap_or(false)) {
         return Ok(());
@@ -361,6 +376,7 @@ async fn framed_connection(
             Ok(())
         }
     };
+    drop(ssh_lease);
     core.detach(&conn, None);
     crate::remote::conn_gone(&core, &conn);
     crate::remote::peer_left(&core, &conn);
@@ -586,7 +602,14 @@ impl Inflight {
             (id, pending)
         } else if matches!(
             request["method"].as_str(),
-            Some("machine.exec" | "terminal.put" | "terminal.wait" | "network.login.start" | "network.login.wait")
+            Some(
+                "machine.exec"
+                    | "terminal.put"
+                    | "terminal.wait"
+                    | "network.login.start"
+                    | "network.login.wait"
+                    | "browser.exchange"
+            )
         ) {
             let id = request["id"].to_string();
             (id, Pending::Abort(tokio::spawn(call(request)).abort_handle()))

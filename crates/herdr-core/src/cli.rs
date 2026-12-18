@@ -760,14 +760,20 @@ fn follow_events(paths: &Paths, params: Value, json: bool) -> Result<(), RpcErro
     Ok(())
 }
 
-/// Copies bytes between stdin/stdout and the core: plain or framed, untouched.
+/// Copies bytes between stdin/stdout and the core. Only the local SSH bridge stamps its framed hello.
 fn connect(paths: &Paths) -> Result<(), RpcError> {
     let stream = crate::platform::connect_for_app(paths)?;
     let mut to_core = stream.try_clone().map_err(|e| RpcError::internal(e.to_string()))?;
     let owed = std::sync::Arc::new(std::sync::Mutex::new(Owed::default()));
     let input = owed.clone();
     std::thread::spawn(move || {
-        forward(&mut std::io::BufReader::new(&mut *crate::platform::console::stdin()), &mut to_core, &input);
+        let ssh_bridge = std::env::var(crate::api::browser::SSH_BRIDGE_ENV).ok().as_deref() == Some("1");
+        forward(
+            &mut std::io::BufReader::new(&mut *crate::platform::console::stdin()),
+            &mut to_core,
+            &input,
+            ssh_bridge,
+        );
         let mut owed = input.lock().unwrap();
         owed.input_done = true;
         // Transports without half-close (Windows pipes, loopback TCP) cannot
@@ -810,7 +816,12 @@ struct Owed {
 }
 
 /// Forwards the caller's input, counting the plain-mode lines the core answers.
-fn forward(from: &mut impl std::io::BufRead, to: &mut impl std::io::Write, owed: &std::sync::Mutex<Owed>) {
+fn forward(
+    from: &mut impl std::io::BufRead,
+    to: &mut impl std::io::Write,
+    owed: &std::sync::Mutex<Owed>,
+    ssh_bridge: bool,
+) {
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -827,6 +838,9 @@ fn forward(from: &mut impl std::io::BufRead, to: &mut impl std::io::Write, owed:
             owed.replies += usize::from(answered);
             owed.plain_ended |= last;
         }
+        if last && let Some(hello) = bridge_hello(&line, ssh_bridge) {
+            line = hello;
+        }
         if to.write_all(&line).is_err() {
             return;
         }
@@ -834,6 +848,22 @@ fn forward(from: &mut impl std::io::BufRead, to: &mut impl std::io::Write, owed:
             return pump(from, to);
         }
     }
+}
+
+// The account's private control socket is the authority, not the remote hello's core id.
+fn bridge_hello(line: &[u8], ssh_bridge: bool) -> Option<Vec<u8>> {
+    let mut hello: Value = serde_json::from_slice(line).ok()?;
+    if hello["method"] != "hello" || hello["params"]["framed"] != true {
+        return None;
+    }
+    let message = hello.as_object_mut()?;
+    let marker = crate::api::browser::SSH_FEATURE;
+    if ssh_bridge && message["params"]["core"]["id"].is_string() {
+        message.insert(marker.into(), true.into());
+    } else if message.remove(marker).is_none() {
+        return None;
+    }
+    Some(format!("{hello}\n").into_bytes())
 }
 
 /// Whether the core answers this plain-mode line, and whether plain mode ends after it.

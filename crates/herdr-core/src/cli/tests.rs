@@ -220,6 +220,23 @@ fn labels_need_a_key() {
 }
 
 #[test]
+fn connect_does_not_relay_a_claimed_ssh_browser_stamp() {
+    let marker = crate::api::browser::SSH_FEATURE;
+    let wire = |request: Value, ssh_bridge| {
+        let line = request.to_string();
+        bridge_hello(line.as_bytes(), ssh_bridge)
+            .map(|hello| serde_json::from_slice::<Value>(&hello).unwrap())
+            .unwrap_or(request)
+    };
+    let mut hello = json!({"method":"hello", "params":{"framed":true, "core":{"id":"claimed"}}});
+    assert_eq!(wire(hello.clone(), true)[marker], true);
+    hello[marker] = true.into();
+    assert!(wire(hello.clone(), false).get(marker).is_none());
+    hello["params"]["core"] = Value::Null;
+    assert!(wire(hello, true).get(marker).is_none());
+}
+
+#[test]
 fn connect_counts_the_plain_lines_the_core_answers() {
     for (line, answered, last) in [
         (r#"{"jsonrpc":"2.0","id":1,"method":"doc.get"}"#, true, false),
