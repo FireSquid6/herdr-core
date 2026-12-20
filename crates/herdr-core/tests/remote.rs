@@ -23,114 +23,114 @@ fn with_rohan_env(env: &[(&str, &str)]) -> (Session, Session) {
 }
 
 #[test]
-fn ssh_browser_requires_opt_in_and_keeps_payload_on_the_registered_route() {
-    use std::io::{BufRead, BufReader};
+fn ssh_browser_tunnel_requires_opt_in_and_is_bound_to_the_ssh_line() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
     use std::os::unix::fs::PermissionsExt;
     let mut enabled = Session::new();
-    let mut disabled = Session::new();
+    let mut no_ssh = Session::new();
+    let mut no_tunnel = Session::new();
     let mut laptop = Session::new();
     let mut other = Session::new();
-    for host in [&mut enabled, &mut disabled, &mut laptop] {
-        let worker = host.root.join("browser-worker");
-        std::fs::write(
-            &worker,
-            r#"#!/bin/sh
-[ "$HERDR_BROWSER_WORKER_MODE" = 1 ] || exit 1
-while IFS= read -r line; do
-  case "$line" in
-    *exit-worker*) exit 1 ;;
-    *frame*) cat "$HOME/frame"; continue ;;
-    *hold-child*) (exec 3<> "$HOME/hold" 4> "$HOME/lifetime"; echo alive >&4; IFS= read -r wait <&3) & ;;
-  esac
-  printf '{"pid":%s,"terminal":"t1","echo":%s}\n' "$$" "$line"
-done
-"#,
-        )
-        .unwrap();
-        std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o700)).unwrap();
-        host.env.push(("HERDR_BROWSER_WORKER".into(), worker.display().to_string()));
+    for host in [&mut enabled, &mut no_ssh] {
+        host.env.push(("HERDR_BROWSER_TUNNEL".into(), "1".into()));
     }
-    enabled.env.push(("HERDR_BROWSER_SSH".into(), "1".into()));
-    let enabled_id = enabled.json(&["server", "status"])["core"]["id"].clone();
-    disabled.json(&["server", "status"]);
-    laptop.env.push(fake_ssh(&laptop, &[("enabled", &enabled), ("disabled", &disabled)]));
-    for name in ["enabled", "disabled"] {
+    for host in [&mut enabled, &mut no_tunnel] {
+        host.env.push(("HERDR_BROWSER_SSH".into(), "1".into()));
+    }
+    let bin = enabled.root.join("fakebin");
+    std::fs::create_dir(&bin).unwrap();
+    let ss = bin.join("ss");
+    std::fs::write(&ss, "#!/bin/sh\n[ \"$*\" = '-H -ltnp' ] || exit 1\necho 'LISTEN 0 128 127.0.0.1:8123 0.0.0.0:*'\n")
+        .unwrap();
+    std::fs::set_permissions(&ss, std::fs::Permissions::from_mode(0o700)).unwrap();
+    enabled.env.push(("PATH".into(), format!("{}:/usr/bin:/bin", bin.display())));
+    let enabled_id = enabled.json(&["server", "start"])["core"]["id"].clone();
+    no_ssh.json(&["server", "status"]);
+    no_tunnel.json(&["server", "status"]);
+    laptop.env.push(fake_ssh(&laptop, &[("enabled", &enabled), ("no-ssh", &no_ssh), ("no-tunnel", &no_tunnel)]));
+    for name in ["enabled", "no-ssh", "no-tunnel"] {
         laptop.json(&["machine", "add", name]);
     }
     let session = "a".repeat(32);
-    let request = |on: &Value, req: Value| json!({"on":on,"transport":"ssh","session":session,"request":req});
-    let open = json!({"op":"open","url":"http://localhost:8123/"});
-    let poll = json!({"op":"poll"});
-    let exchange = |client: &Session, on: &Value, req| client.connect().call(1, "browser.exchange", request(on, req));
+    let exchange = |client: &Session, on: &Value, req| {
+        client.connect().call(1, "browser.exchange", json!({"on":on,"transport":"ssh","session":session,"request":req}))
+    };
+    let open = json!({"op":"open","protocol":"tcp-v1"});
+    let close = json!({"op":"close"});
+    let poll = json!({"op":"poll","events":[]});
     let kind = |reply: Value| reply["error"]["data"]["kind"].clone();
     assert_eq!(kind(exchange(&enabled, &enabled_id, open.clone())), "machine_unknown");
-    assert_eq!(kind(exchange(&laptop, &json!("disabled"), open.clone())), "denied");
-    assert_eq!(
-        kind(laptop.connect().call(1, "desktop.exchange", json!({"on":enabled_id,"session":session,"request":open}))),
-        "machine_unknown"
+    let hello = laptop.connect().call(1, "hello", json!({}));
+    let features = hello["result"]["features"].as_array().unwrap_or_else(|| panic!("missing hello features: {hello}"));
+    assert!(features.contains(&json!("browser_ssh_routing_v1")));
+    assert!(features.contains(&json!("browser_tcp_v1")));
+    assert!(!features.contains(&json!("browser_ssh_tcp_v1")));
+    let desktop = laptop.connect().call(
+        1,
+        "desktop.exchange",
+        json!({"on":enabled_id,"session":session,"request":{"op":"open"}}),
     );
+    assert_eq!(kind(desktop), "machine_unknown");
+    for name in ["no-ssh", "no-tunnel"] {
+        assert_eq!(kind(exchange(&laptop, &json!(name), open.clone())), "denied");
+    }
+    assert_eq!(kind(exchange(&laptop, &enabled_id, json!({"op":"open","url":"http://localhost/"}))), "invalid_params");
     assert_eq!(
-        kind(laptop.connect().call(1, "browser.exchange", json!({"on":enabled_id,"session":session,"request":open}))),
-        "machine_unknown"
-    );
-    assert_eq!(
-        kind(exchange(&laptop, &enabled_id, json!({"op":"open","data":"x".repeat(256 << 10)}))),
+        kind(exchange(&laptop, &enabled_id, json!({"op":"poll","events":[],"extra":"x".repeat(240 << 10)}))),
         "invalid_params"
     );
-    let opened = exchange(&laptop, &enabled_id, open.clone());
-    let pid = opened["result"]["pid"].as_i64().expect(&opened.to_string());
-    assert_eq!(opened["result"]["echo"], open);
-    assert_eq!(opened["result"]["terminal"], "t1");
-    assert_eq!(exchange(&laptop, &enabled_id, poll.clone())["result"]["pid"], pid);
+    assert_eq!(exchange(&laptop, &enabled_id, open.clone())["result"], json!({"protocol":"tcp-v1"}));
+    assert_eq!(kind(exchange(&laptop, &enabled_id, open.clone())), "conflict");
     other.env.push(fake_ssh(&other, &[("enabled", &enabled)]));
     other.json(&["machine", "add", "enabled"]);
     assert_eq!(kind(exchange(&other, &enabled_id, poll.clone())), "not_found");
-    assert_eq!(kind(exchange(&other, &enabled_id, json!({"op":"close"}))), "not_found");
-    let other_pid = exchange(&other, &enabled_id, open.clone())["result"]["pid"].as_i64().unwrap();
-    assert_ne!(other_pid, pid);
-    assert_eq!(exchange(&other, &enabled_id, json!({"op":"close"}))["result"]["echo"]["op"], "close");
+    assert_eq!(kind(exchange(&other, &enabled_id, close.clone())), "not_found");
+    let scan = exchange(&other, &enabled_id, json!({"op":"open","protocol":"tcp-v1","listeners":true}));
+    assert_eq!(scan["result"], json!({"protocol":"tcp-v1","listeners":"LISTEN 0 128 127.0.0.1:8123 0.0.0.0:*\n"}));
+    assert_eq!(exchange(&other, &enabled_id, close)["result"], json!({}));
     other.json(&["machine", "rm", "enabled"]);
-    assert_eq!(kind(exchange(&laptop, &enabled_id, open.clone())), "conflict");
-    for (size, valid) in [(4 << 20, true), ((4 << 20) + 4, false)] {
-        std::fs::write(enabled.root.join("frame"), format!("{{\"h264\":\"{}\"}}\n", "A".repeat(size))).unwrap();
-        let reply = exchange(&laptop, &enabled_id, json!({"op":"poll","frame":true}));
-        if valid {
-            assert_eq!(reply["result"]["h264"].as_str().unwrap().len(), size);
-        } else {
-            assert_eq!(kind(reply), "unavailable");
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let connect = json!({"op":"poll","events":[{"type":"open","id":1,"host":"127.0.0.1","port":listener.local_addr().unwrap().port()}]});
+    let mut reply = exchange(&laptop, &enabled_id, connect);
+    loop {
+        let events = reply["result"]["events"].as_array().unwrap_or_else(|| panic!("invalid poll reply: {reply}"));
+        if !events.is_empty() {
+            assert_eq!(events, &[json!({"type":"ready","id":1})]);
+            break;
+        }
+        reply = exchange(&laptop, &enabled_id, poll.clone());
+    }
+    let (mut tcp, _) = listener.accept().unwrap();
+    tcp.write_all(b"from ssh").unwrap();
+    let mut received = Vec::new();
+    while received.len() < b"from ssh".len() {
+        let reply = exchange(&laptop, &enabled_id, poll.clone());
+        for event in reply["result"]["events"].as_array().unwrap_or_else(|| panic!("invalid poll reply: {reply}")) {
+            assert_eq!(event["type"], "data");
+            assert_eq!(event["id"], 1);
+            received.extend(STANDARD.decode(event["data"].as_str().unwrap()).unwrap());
         }
     }
-    assert_eq!(kind(exchange(&laptop, &enabled_id, poll.clone())), "not_found");
-    assert!(exchange(&laptop, &enabled_id, open.clone())["result"]["pid"].is_number());
-    assert_eq!(kind(exchange(&laptop, &enabled_id, json!({"op":"poll","exit-worker":true}))), "unavailable");
-    assert_eq!(kind(exchange(&laptop, &enabled_id, poll)), "not_found");
-    assert!(
-        enabled
-            .program("mkfifo")
-            .args([enabled.root.join("hold"), enabled.root.join("lifetime")])
-            .status()
-            .unwrap()
-            .success()
-    );
-    let mut open = open;
-    open["hold-child"] = true.into();
-    let pid = exchange(&laptop, &enabled_id, open)["result"]["pid"].as_i64().unwrap();
-    let mut lifetime = BufReader::new(std::fs::File::open(enabled.root.join("lifetime")).unwrap());
-    let mut signal = String::new();
-    lifetime.read_line(&mut signal).unwrap();
-    assert_eq!(signal, "alive\n");
+    assert_eq!(received, b"from ssh");
     laptop.json(&["machine", "rm", "enabled"]);
-    assert_eq!(lifetime.read_line(&mut signal).unwrap(), 0, "worker descendant kept its pipe open");
-    wait_until("SSH line loss stops worker", || !pid_alive(pid));
+    assert_eq!(tcp.read(&mut [0]).unwrap(), 0, "SSH lease kept the destination socket open");
+    laptop.json(&["machine", "rm", "no-tunnel"]);
+    let id = enabled_id.as_str().unwrap();
+    laptop.json(&["machine", "add", "no-tunnel", "--name", id]);
+    assert_eq!(kind(exchange(&laptop, &enabled_id, open)), "machine_unknown", "missing ID fell back to a name");
+    laptop.json(&["machine", "rm", id]);
     laptop.json(&["machine", "add", "enabled"]);
-    assert_eq!(kind(exchange(&laptop, &enabled_id, json!({"op":"poll"}))), "not_found");
-    for name in ["enabled", "disabled"] {
+    assert_eq!(kind(exchange(&laptop, &enabled_id, poll)), "not_found");
+    for name in ["enabled", "no-ssh"] {
         laptop.json(&["machine", "rm", name]);
     }
 }
 
 #[test]
-fn ssh_browser_does_not_send_worker_requests_to_an_old_bridge() {
+fn ssh_browser_does_not_send_tunnel_requests_to_an_old_bridge() {
     let remote = Session::new();
     remote.json(&["server", "status"]);
     let mut local = Session::new();
@@ -141,7 +141,7 @@ fn ssh_browser_does_not_send_worker_requests_to_an_old_bridge() {
         1,
         "browser.exchange",
         json!({
-            "on":"legacy", "transport":"ssh", "session":"a".repeat(32), "request":{"op":"open"}
+            "on":"legacy", "transport":"ssh", "session":"a".repeat(32), "request":{"op":"open","protocol":"tcp-v1"}
         }),
     );
     local.json(&["machine", "rm", "legacy"]);

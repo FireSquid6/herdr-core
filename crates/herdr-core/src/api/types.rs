@@ -31,7 +31,8 @@ pub struct BrowserParams {
     /// Secret capability: 16 fresh random bytes as 32 lowercase hex digits.
     #[schemars(regex(pattern = r"^[0-9a-f]{32}$"))]
     pub session: String,
-    /// Worker JSON object, at most 256 KiB. op: open, poll or close.
+    /// tcp-v1 request, at most 240 KiB of compact JSON. Only one poll may be in flight.
+    #[schemars(with = "crate::api::browser::TunnelRequest")]
     pub request: serde_json::Map<String, serde_json::Value>,
 }
 

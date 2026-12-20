@@ -168,38 +168,53 @@ Run `hc machine login box` in a terminal to log in and reconnect immediately.
 A successful connection resets these delays. Reattach after it returns.
 To forget the connection here, use `hc machine rm box`. That does not stop its remote terminals.
 
-## Remote browser worker (RPC only)
+## Workspace browser TCP tunnel (RPC only)
 
-Set `HERDR_BROWSER_WORKER` to the absolute path of a trusted executable in
-**the desktop core's startup environment**. Leaving it unset disables the
-worker. The core launches it with no arguments and `HERDR_BROWSER_WORKER_MODE=1`.
-Provide any required runtime libraries and display environment at startup;
-autostart filters the caller's environment. The worker must flush one JSON
-object plus LF on stdout per request line read from stdin, reserve stdout for
-replies, and clean up subprocesses on exit or loss of the parent. The core
-discards worker stderr and doesn't log browser requests or replies.
+The viewer renders the browser. The selected workspace machine resolves DNS
+and opens TCP sockets, including its own loopback. It needs no browser worker,
+Chromium, or display. Local workspaces do not use the tunnel. This is TCP only;
+Core does not carry browser input, raw frames, or UDP.
 
-Call `browser.exchange` on the laptop core with `on` (paired network machine
-ID preferred over name), `session` (secret, freshly generated 16 random bytes
-in lowercase hex), and `request` (object, `op` is `open`, `poll` or `close`).
-Set `transport: "ssh"` to select a registered direct SSH machine instead.
-Its running core must additionally start with `HERDR_BROWSER_SSH=1`. Missing,
-local and `--via` destinations never launch a worker. An older remote bridge
-or core that doesn't negotiate the SSH Browser feature returns `needs_update`;
-a compatible destination with SSH Browser disabled returns `denied`.
+To enable destination access, start its core with `HERDR_BROWSER_TUNNEL=1`.
+Paired callers must be trusted, unrestricted network peers. To use explicit SSH,
+register a direct SSH machine and also set `HERDR_BROWSER_SSH=1` on its core.
+SSH uses the account's private Core socket via the SSH-launched `connect` bridge,
+not the caller's declared identity. This grants authenticated callers access to
+TCP services the destination core can reach, including private services.
 
-Only `request` goes to the worker. Its reply object is the RPC result. Open
-once, poll serially, then close. Individual laptop RPC connections may change.
-Paired authorization still uses the authenticated network member. SSH uses
-the remote account's private Core socket, via the SSH-launched `connect`
-bridge, not the caller's declared core ID. Each SSH connection gets a fresh,
-server-assigned owner; a new line cannot poll or close an old line's worker,
-even with the same session token. Loss of the owning line, 60 seconds idle,
-an invalid reply or a 15-second worker timeout ends the session. Open a new
-session after reconnecting. The destination core logs abnormal SSH lease
-ends without URLs, input, frames, or session tokens.
+Call `browser.exchange` on the viewer core with `on` (use the selected machine
+ID), `session` (secret, 16 fresh random bytes as 32 lowercase hex digits), and
+`request`. Omit `transport` for paired routes; specify `"ssh"` for direct SSH.
+A missing ID never falls back to a machine name, the local machine, or `--via`.
+`hello` advertises `browser_tcp_v1` and `browser_ssh_routing_v1`; an SSH route
+also needs `browser_ssh_tcp_v1` from the destination bridge and running core.
+Old destinations return `needs_update`; compatible but disabled destinations
+return `denied`. Legacy worker requests are rejected.
 
-At most eight sessions per desktop. Request JSON is limited to 256 KiB;
-reply JSON to 4 MiB + 256 KiB, excluding LF. Optional `h264` is standard base64,
-at most 4,194,304 **encoded** bytes (3 MiB decoded). Allow room for the JSON-RPC
-envelope when reading replies. The Core frame payload limit is 16 MiB on both routes.
+- Open: `{"op":"open","protocol":"tcp-v1"}` → `{"protocol":"tcp-v1"}`.
+  Optional `"listeners":true` also returns `listeners`, the bounded text output
+  of `ss -H -ltnp` on the destination. No URL is accepted.
+- Poll (one in flight): `{"op":"poll","events":[...]}` → `{"events":[...]}`.
+  If no input or output is available the core waits up to 100 ms, then returns
+  an empty batch. Compact request and result payloads are each at most 240 KiB,
+  with at most 128 events per batch.
+- Close: `{"op":"close"}` → `{}`. The viewer's local RPC connections may change,
+  but the route and authenticated remote line are pinned for the session. A new
+  line cannot access the old session. Closing, protocol failure, line loss, or
+  60 seconds of inactivity drops all its sockets. Use a new token after reconnect.
+
+There are at most eight destination sessions and 32 active TCP streams per
+session. Each event has a `type` and a positive `u32` `id`:
+
+| Type | Direction | Fields and meaning |
+| --- | --- | --- |
+| `open` | Viewer → destination | `host` (DNS name or IP literal), `port` (1–65535); use strictly increasing IDs. |
+| `ready` | Destination → viewer | TCP connected; no data may precede this event. Connect times out after 10 seconds. |
+| `data` | Both | `data`, nonempty standard padded base64, at most 32,768 decoded bytes. |
+| `credit` | Both | `bytes`, a positive integer granted after writing that many bytes to the local TCP endpoint. Each direction starts at 131,072 bytes and must never exceed that credit. |
+| `eof` | Both | Half-close the receiving side's TCP write after pending data; the opposite direction may continue. |
+| `reset` | Both | Abort the stream, also used for connection failure or when the stream cap is reached. |
+
+Late events crossing a reset or completed half-close are ignored. Stream events
+are directional and ordered. Desktop exchange uses its separate paired worker
+protocol and is unchanged.

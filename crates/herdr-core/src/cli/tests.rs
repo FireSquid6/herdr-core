@@ -231,7 +231,10 @@ fn connect_does_not_relay_a_claimed_ssh_browser_stamp() {
     let mut hello = json!({"method":"hello", "params":{"framed":true, "core":{"id":"claimed"}}});
     assert_eq!(wire(hello.clone(), true)[marker], true);
     hello[marker] = true.into();
-    assert!(wire(hello.clone(), false).get(marker).is_none());
+    hello["browser_ssh_worker_v1"] = true.into();
+    let plain_hello = wire(hello.clone(), false);
+    assert!(plain_hello.get(marker).is_none());
+    assert!(plain_hello.get("browser_ssh_worker_v1").is_none());
     hello["params"]["core"] = Value::Null;
     assert!(wire(hello, true).get(marker).is_none());
 }

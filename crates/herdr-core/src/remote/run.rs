@@ -71,6 +71,19 @@ impl Drop for RunGrant<'_> {
     }
 }
 
+pub(crate) async fn browser_line(core: &Core, m: &Machine) -> Result<(Arc<Line>, Duration), RpcError> {
+    let line = line(core, m).await?;
+    let required = if m.is_network() { crate::api::browser::FEATURE } else { crate::api::browser::SSH_FEATURE };
+    if !line.features.iter().any(|f| f == required) {
+        return Err(RpcError::new(
+            "needs_update",
+            format!("{}'s core or SSH bridge does not support browser tcp-v1", m.name),
+            "update the destination core and, for SSH, the installed bridge",
+        ));
+    }
+    Ok((line, deadline_for(core, "browser.exchange", &Value::Null)))
+}
+
 /// Only errors that prove no child started permit revoking a new grant.
 /// In particular, spawn timeouts and persistence errors can follow a real spawn.
 fn not_started(e: &RpcError) -> bool {
@@ -94,16 +107,6 @@ pub(super) async fn forward_once(core: &Core, m: &Machine, method: &str, mut par
     }
     let deadline = if method == "terminal.send" { Duration::MAX } else { deadline_for(core, method, &params) };
     let line = line(core, m).await?;
-    if method == "browser.exchange"
-        && params["transport"] == "ssh"
-        && !line.features.iter().any(|f| f == crate::api::browser::SSH_FEATURE)
-    {
-        return Err(RpcError::new(
-            "needs_update",
-            format!("{}'s SSH bridge or core does not support browser workers", m.name),
-            "use a matching browser-enabled fork build for the destination SSH bridge and running core",
-        ));
-    }
     // An older core would read no program as "nothing to run".
     let own_shell = params["argv"].as_array().is_none_or(Vec::is_empty) || params.get("line").is_some();
     if method == "terminal.run" && own_shell && !line.features.iter().any(|f| f == "shell") {
@@ -127,7 +130,7 @@ pub(super) async fn forward_once(core: &Core, m: &Machine, method: &str, mut par
         _ => e,
     })?;
     // Document and browser contents are opaque: address-shaped keys belong to the client.
-    Ok(if method.starts_with("doc.") || matches!(method, "browser.exchange" | "desktop.exchange") {
+    Ok(if method.starts_with("doc.") || method == "desktop.exchange" {
         reply
     } else {
         localize(core, &m.name, &[], reply)

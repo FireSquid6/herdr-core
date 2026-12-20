@@ -26,6 +26,7 @@ pub const FEATURES: &[&str] = &[
     "restart_environment",
     "put_chunks",
     "browser_ssh_routing_v1",
+    browser::FEATURE,
     crate::network::FEATURE,
 ];
 
@@ -34,6 +35,7 @@ pub const FINISHED_LINES: usize = 1000;
 pub const IDENTITY_VARS: &[&str] = &["TERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "COLORTERM"];
 
 pub(crate) mod browser;
+pub(crate) mod desktop;
 mod doc;
 mod put;
 mod run;
@@ -117,9 +119,9 @@ methods! { Ctx<'_>;
         "Update the self-hosted relay endpoint for this network.",
         errors ["denied", "invalid_params", "unavailable", "internal"];
     "browser.exchange" => browser::exchange, BrowserParams => BrowserResult,
-        "Exchange one JSON object with a paired or explicitly selected SSH machine's browser worker. Response may include h264 (base64, at most 4194304 encoded bytes). Never runs locally.",
+        "Exchange tcp-v1 events with an opted-in paired or explicitly selected SSH destination. Open returns protocol tcp-v1 (and a listener snapshot if requested), poll returns events, and close returns an empty object. Each request and result payload is limited to 240 KiB of compact JSON. Never starts a browser or falls back locally.",
         errors ["invalid_params", "machine_unknown", "denied", "conflict", "not_found", "unavailable", "needs_update"];
-    "desktop.exchange" => browser::desktop, DesktopParams => DesktopResult,
+    "desktop.exchange" => desktop::exchange, DesktopParams => DesktopResult,
         "Exchange a bounded message with an opted-in paired machine's desktop worker. Never runs locally.",
         errors ["invalid_params", "machine_unknown", "denied", "conflict", "not_found", "unavailable", "needs_update"];
     "terminal.run" => terminal_run, RunParams => RunResult,

@@ -119,7 +119,7 @@ impl<R: AsyncRead + Unpin> AsyncRead for Watched<'_, R> {
 #[derive(Default)]
 pub struct Conn {
     pub(crate) network: bool,
-    pub(crate) ssh_browser: Option<crate::api::browser::SshLine>,
+    pub(crate) browser_lease: Option<crate::api::browser::Lease>,
     outbox: std::sync::Mutex<Outbox>,
     pub wake: tokio::sync::Notify,
     /// It fell too far behind (`MAX_CONTROL`): the connection must end.
@@ -137,12 +137,8 @@ pub struct Conn {
 }
 
 impl Conn {
-    pub(crate) fn for_network() -> Self {
-        Self { network: true, ..Self::default() }
-    }
-
-    pub(crate) fn for_ssh_browser(closed: tokio::sync::watch::Receiver<()>) -> Self {
-        Self { ssh_browser: Some(crate::api::browser::SshLine::new(closed)), ..Self::default() }
+    pub(crate) fn with_browser_lease(network: bool, closed: tokio::sync::watch::Receiver<()>) -> Self {
+        Self { network, browser_lease: Some(crate::api::browser::Lease::new(closed)), ..Self::default() }
     }
 
     pub fn outbox(&self) -> std::sync::MutexGuard<'_, Outbox> {

@@ -53,7 +53,8 @@ pub struct Core {
 #[derive(Default)]
 pub struct State {
     pub reg: Registry,
-    pub(crate) browsers: HashMap<String, crate::api::browser::Session>,
+    pub(crate) browsers: HashMap<(String, String), crate::api::browser::Session>,
+    pub(crate) desktops: HashMap<String, crate::api::desktop::Session>,
     pub docs: std::collections::BTreeMap<String, crate::api::DocGetResult>,
     pub screens: HashMap<u32, Screen>,
     pub relays: HashMap<u32, Relay>,

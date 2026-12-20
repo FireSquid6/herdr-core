@@ -47,6 +47,126 @@
         ],
         "type": "string"
       },
+      "ClientEvent": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "host": {
+                "type": "string"
+              },
+              "id": {
+                "format": "uint32",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "port": {
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": {
+                "const": "open",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "id",
+              "host",
+              "port"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "data": {
+                "type": "string"
+              },
+              "id": {
+                "format": "uint32",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "type": {
+                "const": "data",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "id",
+              "data"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "bytes": {
+                "format": "uint32",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "id": {
+                "format": "uint32",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "type": {
+                "const": "credit",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "id",
+              "bytes"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "format": "uint32",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "type": {
+                "const": "eof",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "format": "uint32",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "type": {
+                "const": "reset",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "CoreInfo": {
         "properties": {
           "id": {
@@ -1214,6 +1334,12 @@
         ],
         "type": "object"
       },
+      "Protocol": {
+        "enum": [
+          "tcp-v1"
+        ],
+        "type": "string"
+      },
       "PutBeginResult": {
         "properties": {
           "transfer": {
@@ -2042,6 +2168,65 @@
         ],
         "type": "object"
       },
+      "TunnelRequest": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "listeners": {
+                "default": false,
+                "type": "boolean"
+              },
+              "op": {
+                "const": "open",
+                "type": "string"
+              },
+              "protocol": {
+                "$ref": "#/components/schemas/Protocol"
+              }
+            },
+            "required": [
+              "op",
+              "protocol"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "events": {
+                "items": {
+                  "$ref": "#/components/schemas/ClientEvent"
+                },
+                "maxItems": 128,
+                "type": "array"
+              },
+              "op": {
+                "const": "poll",
+                "type": "string"
+              }
+            },
+            "required": [
+              "op",
+              "events"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "op": {
+                "const": "close",
+                "type": "string"
+              }
+            },
+            "required": [
+              "op"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "WaitResult": {
         "properties": {
           "children": {
@@ -2725,7 +2910,7 @@
       }
     },
     {
-      "description": "Exchange one JSON object with a paired or explicitly selected SSH machine's browser worker. Response may include h264 (base64, at most 4194304 encoded bytes). Never runs locally.",
+      "description": "Exchange tcp-v1 events with an opted-in paired or explicitly selected SSH destination. Open returns protocol tcp-v1 (and a listener snapshot if requested), poll returns events, and close returns an empty object. Each request and result payload is limited to 240 KiB of compact JSON. Never starts a browser or falls back locally.",
       "errors": [
         {
           "code": -32602,
@@ -2790,13 +2975,12 @@
           }
         },
         {
-          "description": "Worker JSON object, at most 256 KiB. op: open, poll or close.",
+          "description": "tcp-v1 request, at most 240 KiB of compact JSON. Only one poll may be in flight.",
           "name": "request",
           "required": true,
           "schema": {
-            "additionalProperties": true,
-            "description": "Worker JSON object, at most 256 KiB. op: open, poll or close.",
-            "type": "object"
+            "$ref": "#/components/schemas/TunnelRequest",
+            "description": "tcp-v1 request, at most 240 KiB of compact JSON. Only one poll may be in flight."
           }
         },
         {

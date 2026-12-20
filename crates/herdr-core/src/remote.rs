@@ -43,7 +43,7 @@ use peers::save_peers;
 pub use route::*;
 use route::{deadline_for, line, line_lost, localize_in, map_addresses};
 use run::forward_once;
-pub(crate) use run::grant_key;
+pub(crate) use run::{browser_line, grant_key};
 #[cfg(test)]
 use viewers::automatic_input;
 use viewers::{RESIZE_LOST, SIZE_CONTROL_LOST, negotiate_size, reattach};
@@ -69,6 +69,7 @@ pub struct Line {
     mirror: Mutex<(u64, Option<u32>, Vec<u8>)>,
     /// What the core there said it can do (its `hello`).
     features: Vec<String>,
+    pub(crate) browser_forwards: crate::api::browser::Forwards,
     closed: AtomicBool,
     /// Puts in pieces take turns on it.
     bulk: put::Lane,
@@ -82,6 +83,7 @@ impl Line {
         Arc::new(Line {
             features: features.filter_map(|f| f.as_str().map(String::from)).collect(),
             frames,
+            browser_forwards: Default::default(),
             closed: AtomicBool::new(false),
             pending: Mutex::default(),
             streams: Mutex::default(),

@@ -182,7 +182,9 @@ fn ssh_only_removal_leaves_the_shadowed_herd_member_available() {
 }
 
 #[test]
-fn browser_exchange_requires_a_pair_and_keeps_one_worker_until_close() {
+fn paired_browser_tunnel_and_desktop_worker_have_independent_leases() {
+    use std::io::Read;
+    use std::net::TcpListener;
     use std::os::unix::fs::PermissionsExt;
     let rt = TestRuntime::new();
     let signer = SecretKey::generate();
@@ -190,24 +192,7 @@ fn browser_exchange_requires_a_pair_and_keeps_one_worker_until_close() {
     let cloud = MockCloud::start(&rt.handle(), relay.url.clone(), signer);
     let laptop = Session::new();
     let mut desktop = Session::new();
-    let worker = desktop.root.join("browser");
-    std::fs::write(
-        &worker,
-        r#"#!/bin/sh
-[ "$#" = 0 ] || exit 1
-[ "$HERDR_BROWSER_WORKER_MODE" = 1 ] || exit 1
-while IFS= read -r line; do
-  case "$line" in
-    *oversize*) cat "$HOME/oversize"; continue ;;
-    *frame*) cat "$HOME/frame"; continue ;;
-  esac
-  printf '{"pid":%s,"terminal":"t1","echo":%s}\n' "$$" "$line"
-done
-"#,
-    )
-    .unwrap();
-    std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o700)).unwrap();
-    desktop.env.push(("HERDR_BROWSER_WORKER".into(), worker.display().to_string()));
+    desktop.env.push(("HERDR_BROWSER_TUNNEL".into(), "1".into()));
     let desktop_worker = desktop.root.join("desktop");
     std::fs::write(
         &desktop_worker,
@@ -221,81 +206,99 @@ while IFS= read -r line; do printf '{"desktop_pid":%s,"echo":%s}\n' "$$" "$line"
     .unwrap();
     std::fs::set_permissions(&desktop_worker, std::fs::Permissions::from_mode(0o700)).unwrap();
     desktop.env.push(("HERDR_DESKTOP_WORKER".into(), desktop_worker.display().to_string()));
-    laptop.json(&["login", "--cloud", &cloud.url, "--name", "laptop"]);
+    let login = laptop.json(&["login", "--cloud", &cloud.url, "--name", "laptop"]);
     wait_until("laptop connected", || laptop.json(&["network", "status"])["sync_state"] == "connected");
     let invite = laptop.json(&["invite", "--no-admin"]);
     join_via_stdin(&desktop, invite["token"].as_str().unwrap(), "desktop");
     let id = desktop.json(&["server", "status"])["core"]["id"].clone();
-    crate::common::wait_until("paired browser destination connected", || {
-        laptop.json(&["machine", "ls"])["machines"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|machine| machine["id"] == id && machine["state"] == "connected")
-    });
+    let laptop_id = laptop.json(&["server", "status"])["core"]["id"].clone();
+    for (viewer, destination) in [(&laptop, &id), (&desktop, &laptop_id)] {
+        wait_until("paired browser destination connected", || {
+            viewer.json(&["machine", "ls"])["machines"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|machine| &machine["id"] == destination && machine["state"] == "connected")
+        });
+    }
     let session = super::random_hex::<16>();
-    let exchange = |op: &str| {
-        laptop.connect().call(1, "browser.exchange", json!({"on":id, "session":session, "request":{"op":op}}))
+    let open = json!({"op":"open","protocol":"tcp-v1"});
+    let poll = json!({"op":"poll","events":[]});
+    let close = json!({"op":"close"});
+    let exchange = |from: &Session, on: &Value, request| {
+        from.connect().call(1, "browser.exchange", json!({"on":on, "session":session, "request":request}))
     };
     let wrong_transport = laptop.connect().call(
         1,
         "browser.exchange",
-        json!({
-            "on":id, "transport":"ssh", "session":session, "request":{"op":"open"}
-        }),
+        json!({"on":id,"transport":"ssh","session":session,"request":open}),
     );
     assert_eq!(wrong_transport["error"]["data"]["kind"], "machine_unknown");
+    assert_eq!(exchange(&desktop, &id, open.clone())["error"]["data"]["kind"], "machine_unknown");
+    assert_eq!(
+        exchange(&desktop, &laptop_id, open.clone())["error"]["data"]["kind"],
+        "denied",
+        "paired destination must opt in"
+    );
+    assert_eq!(exchange(&laptop, &id, json!({"op":"open"}))["error"]["data"]["kind"], "invalid_params");
+    for bad in ["A".repeat(32), "0".repeat(31)] {
+        let params = json!({"on":id,"session":bad,"request":open});
+        let error = laptop.connect().call(1, "browser.exchange", params);
+        assert_eq!(error["error"]["data"]["kind"], "invalid_params");
+    }
     let desktop_exchange = |from: &Session, destination: &Value, op: &str| {
         from.connect().call(1, "desktop.exchange", json!({"on":destination, "session":session, "request":{"op":op}}))
     };
     assert_eq!(desktop_exchange(&desktop, &id, "open")["error"]["data"]["kind"], "machine_unknown");
     let opened = desktop_exchange(&laptop, &id, "open");
     let desktop_pid = opened["result"]["desktop_pid"].as_i64().expect("paired desktop worker ran");
+    assert_eq!(exchange(&laptop, &id, open.clone())["result"], json!({"protocol":"tcp-v1"}));
     assert_eq!(desktop_exchange(&laptop, &id, "open")["error"]["data"]["kind"], "conflict");
     assert_eq!(desktop_exchange(&laptop, &id, "poll")["result"]["desktop_pid"], desktop_pid);
-    assert_eq!(desktop_exchange(&laptop, &id, "close")["result"]["echo"]["op"], "close");
+    assert_eq!(exchange(&laptop, &id, close)["result"], json!({}));
+    assert_eq!(exchange(&laptop, &id, poll.clone())["error"]["data"]["kind"], "not_found");
+    assert_eq!(desktop_exchange(&laptop, &id, "close")["result"]["echo"], json!({"op":"close"}));
     assert_eq!(desktop_exchange(&laptop, &id, "poll")["error"]["data"]["kind"], "not_found");
-    let local =
-        desktop.connect().call(1, "browser.exchange", json!({"on":id, "session":session, "request":{"op":"open"}}));
-    assert_eq!(local["error"]["data"]["kind"], "machine_unknown");
-    assert_eq!(exchange("exec")["error"]["data"]["kind"], "invalid_params");
-    for bad in ["A".repeat(32), "0".repeat(31)] {
-        let params = json!({"on":id,"session":bad,"request":{"op":"open"}});
-        let error = laptop.connect().call(1, "browser.exchange", params);
-        assert_eq!(error["error"]["data"]["kind"], "invalid_params");
-    }
-    let opened = exchange("open");
-    assert!(opened["result"]["pid"].is_number(), "{opened}");
-    assert_eq!(opened["result"]["terminal"], "t1");
-    assert_eq!(exchange("open")["error"]["data"]["kind"], "conflict");
-    assert_eq!(exchange("poll")["result"]["pid"], opened["result"]["pid"]);
-    let frame = |size: &str| {
-        laptop.connect().call(
-            1,
-            "browser.exchange",
-            json!({"on":id, "session":session, "request":{"op":"poll", "size":size}}),
-        )
-    };
-    let max = 4 << 20;
-    for (name, len) in [("frame", max), ("oversize", max + 4)] {
-        std::fs::write(desktop.root.join(name), format!("{{\"h264\":\"{}\"}}\n", "A".repeat(len))).unwrap();
-    }
-    assert_eq!(frame("frame")["result"]["h264"].as_str().unwrap().len(), max);
-    assert_eq!(exchange("close")["result"]["echo"], json!({"op":"close"}));
-    assert_eq!(exchange("poll")["error"]["data"]["kind"], "not_found");
-    assert!(exchange("open")["result"]["pid"].is_number());
-    assert_eq!(frame("oversize")["error"]["data"]["kind"], "unavailable");
-    assert_eq!(exchange("poll")["error"]["data"]["kind"], "not_found");
-    let pid = exchange("open")["result"]["pid"].as_i64().unwrap();
+    assert_eq!(exchange(&laptop, &id, open.clone())["result"], json!({"protocol":"tcp-v1"}));
     for count in 2..=9 {
-        let params = json!({"on":id,"session":super::random_hex::<16>(),"request":{"op":"open"}});
+        let params = json!({"on":id,"session":super::random_hex::<16>(),"request":open});
         let response = laptop.connect().call(1, "browser.exchange", params);
         if count <= 8 {
-            assert!(response["result"]["pid"].is_number());
+            assert_eq!(response["result"], json!({"protocol":"tcp-v1"}));
         } else {
             assert_eq!(response["error"]["data"]["kind"], "unavailable");
         }
     }
-    desktop.json(&["machine", "block", "laptop"]);
-    wait_until("paired link loss stops worker", || !crate::common::pid_alive(pid));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let mut reply =
+        exchange(&laptop, &id, json!({"op":"poll","events":[{"type":"open","id":1,"host":"localhost","port":port}]}));
+    loop {
+        let events = reply["result"]["events"].as_array().unwrap_or_else(|| panic!("invalid poll reply: {reply}"));
+        if !events.is_empty() {
+            assert_eq!(events, &[json!({"type":"ready","id":1})]);
+            break;
+        }
+        reply = exchange(&laptop, &id, poll.clone());
+    }
+    let (mut socket, _) = listener.accept().unwrap();
+    let written = exchange(&laptop, &id, json!({"op":"poll","events":[{"type":"data","id":1,"data":"cGFpcmVk"}]}));
+    assert!(written["result"]["events"].is_array(), "{written}");
+    let mut data = [0; 6];
+    // Polling drives destination writes, so wait for returned credit before reading.
+    let mut credit: u64 =
+        written["result"]["events"].as_array().unwrap().iter().filter_map(|event| event["bytes"].as_u64()).sum();
+    while credit < 6 {
+        let reply = exchange(&laptop, &id, poll.clone());
+        credit += reply["result"]["events"]
+            .as_array()
+            .unwrap_or_else(|| panic!("invalid poll reply: {reply}"))
+            .iter()
+            .filter_map(|event| event["bytes"].as_u64())
+            .sum::<u64>();
+    }
+    socket.read_exact(&mut data).unwrap();
+    assert_eq!(&data, b"paired");
+    desktop.json(&["machine", "block", login["own_key"].as_str().unwrap()]);
+    assert_eq!(socket.read(&mut [0]).unwrap(), 0, "blocked member kept its destination socket open");
 }

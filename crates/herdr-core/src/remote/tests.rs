@@ -892,7 +892,8 @@ async fn outbound_off_callbacks_mirror_caps_key_grants_and_ssh_peer_protection()
     assert!(!mirror_events(&core, &sandbox, &line, &huge), "oversized newline-free mirror buffer must close line");
 
     let ssh_conn = Arc::new(Conn::default());
-    let net_conn = Arc::new(Conn::for_network());
+    let (_lease, closed) = tokio::sync::watch::channel(());
+    let net_conn = Arc::new(Conn::with_browser_lease(true, closed));
     let peer_hello = json!({"core": {"id": "ssh-peer-1", "name": "box"}, "calls_you": "here"});
     assert!(peer_joined(&core, &ssh_conn, &peer_hello));
     assert!(!peer_joined(&core, &net_conn, &peer_hello), "network peer must not hijack an SSH peer route");

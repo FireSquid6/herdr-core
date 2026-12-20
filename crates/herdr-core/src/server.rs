@@ -350,11 +350,9 @@ async fn framed_connection(
     mut read: impl tokio::io::AsyncRead + Unpin,
     write: impl tokio::io::AsyncWrite + Send + Unpin + 'static,
 ) -> io::Result<()> {
-    let (conn, ssh_lease) = if network.is_some() {
-        (Conn::for_network(), None)
-    } else if ssh_browser {
+    let (conn, browser_lease) = if network.is_some() || ssh_browser {
         let (lease, closed) = tokio::sync::watch::channel(());
-        (Conn::for_ssh_browser(closed), Some(lease))
+        (Conn::with_browser_lease(network.is_some(), closed), Some(lease))
     } else {
         (Conn::default(), None)
     };
@@ -376,7 +374,7 @@ async fn framed_connection(
             Ok(())
         }
     };
-    drop(ssh_lease);
+    drop(browser_lease);
     core.detach(&conn, None);
     crate::remote::conn_gone(&core, &conn);
     crate::remote::peer_left(&core, &conn);

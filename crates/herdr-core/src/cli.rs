@@ -858,9 +858,10 @@ fn bridge_hello(line: &[u8], ssh_bridge: bool) -> Option<Vec<u8>> {
     }
     let message = hello.as_object_mut()?;
     let marker = crate::api::browser::SSH_FEATURE;
+    let legacy = message.remove("browser_ssh_worker_v1").is_some();
     if ssh_bridge && message["params"]["core"]["id"].is_string() {
         message.insert(marker.into(), true.into());
-    } else if message.remove(marker).is_none() {
+    } else if message.remove(marker).is_none() && !legacy {
         return None;
     }
     Some(format!("{hello}\n").into_bytes())
@@ -936,7 +937,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
 /// Methods without a command: handshake, opaque document storage, and the
 /// pieces of a put between cores.
 pub const API_ONLY: &[&str] = &[
-    "browser.exchange", // App-to-worker transport; hc browser talks directly to the local app.
+    "browser.exchange", // App TCP tunnel; hc browser talks directly to the local app.
     "desktop.exchange", // App-to-worker transport; hc desktop talks directly to the local app.
     "hello",
     "doc.get",

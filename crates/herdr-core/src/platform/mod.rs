@@ -81,7 +81,7 @@ const CORE_INPUTS: &[&str] = &[
     "HC_SOCKET",
     "HC_INSTALL_DIR",
     "HERDR_RELEASES_URL",
-    "HERDR_BROWSER_WORKER",
+    crate::api::browser::OPT_IN,
     crate::api::browser::SSH_OPT_IN,
     "HERDR_DESKTOP_WORKER",
     "XDG_CONFIG_HOME",
